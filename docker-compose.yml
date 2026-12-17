@@ -1,0 +1,71 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: va_audit_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-va_audit_center}
+      POSTGRES_USER: ${POSTGRES_USER:-va_audit}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-va_audit_secret_dev_2026}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-va_audit} -d ${POSTGRES_DB:-va_audit_center}"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: va_audit_backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: ${PORT:-4000}
+      NODE_ENV: ${NODE_ENV:-production}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-va_audit_center}
+      POSTGRES_USER: ${POSTGRES_USER:-va_audit}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-va_audit_secret_dev_2026}
+      JWT_SECRET: ${JWT_SECRET:-va_audit_center_jwt_secret_2026_production_key_9f8e7d6c5b4a}
+      ENCRYPTION_MASTER_KEY: ${ENCRYPTION_MASTER_KEY:-a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90}
+      STORAGE_ROOT: /app/storage
+      SEED_ADMIN_USER: ${SEED_ADMIN_USER:-admin}
+      SEED_ADMIN_PASS: ${SEED_ADMIN_PASS:-Admin@123456}
+      SEED_MEMBER_USER: ${SEED_MEMBER_USER:-member}
+      SEED_MEMBER_PASS: ${SEED_MEMBER_PASS:-Member@123456}
+      JOB_POLL_INTERVAL_MS: ${JOB_POLL_INTERVAL_MS:-1000}
+      SUBSCRIPT_TIMEOUT_SEC: ${SUBSCRIPT_TIMEOUT_SEC:-45}
+    ports:
+      - "4000:4000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./storage:/app/storage
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:4000/api/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: va_audit_frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "3000:80"
+
+volumes:
+  pgdata:

@@ -1,0 +1,53 @@
+====================================================================
+NCS VA-AUDIT CENTER - MASTER SCRIPT RAW EVIDENCE
+Hostname     : fixture-cis-win-01
+IP Address   : 192.0.2.11
+MAC Address  : 00:50:56:AA:BB:01
+Executed By  : CORP\svc_audit
+Started At   : 2026-12-17T02:00:00Z
+Finished At  : 2026-12-17T02:00:14Z
+====================================================================
+
+[EVIDENCE:EV-1.1.1]
+STT      : 1.1.1
+Title    : 1.1.1 (L1) Ensure 'Enforce password history' is set to '24 or more password(s)'
+Command  : reg query HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System /v PasswordHistorySize
+ExitCode : 0
+--- STDOUT ---
+PasswordHistorySize REG_DWORD 0x18 (24) on 192.0.2.11 (fixture-cis-win-01.corp.internal)
+--- STDERR ---
+
+[/EVIDENCE:EV-1.1.1]
+
+[EVIDENCE:EV-1.1.4]
+STT      : 1.1.4
+Title    : 1.1.4 (L1) Ensure 'Minimum password length' is set to '14 or more characters'
+Command  : reg query HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System /v MinimumPasswordLength
+ExitCode : 0
+--- STDOUT ---
+MinimumPasswordLength REG_DWORD 0x8 (8) — less than 14
+--- STDERR ---
+
+[/EVIDENCE:EV-1.1.4]
+
+[EVIDENCE:EV-17.1.1]
+STT      : 17.1.1
+Title    : 17.1.1 (L1) Ensure 'Audit Credential Validation' is set to 'Success and Failure'
+Command  : auditpol /get /subcategory:"Credential Validation"
+ExitCode : 0
+--- STDOUT ---
+Credential Validation: Success and Failure (contact admin@corp.internal, path \\fixture-cis-win-01\sysvol)
+--- STDERR ---
+
+[/EVIDENCE:EV-17.1.1]
+
+[EVIDENCE:EV-2.3.1.3]
+STT      : 2.3.1.3
+Title    : 2.3.1.3 (L1) Ensure 'Accounts: Rename administrator account' is configured
+Command  : secedit /export /cfg sec.cfg
+ExitCode : 0
+--- STDOUT ---
+Needs manual confirmation on domain controller 192.0.2.11
+--- STDERR ---
+
+[/EVIDENCE:EV-2.3.1.3]
