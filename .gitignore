@@ -9,3 +9,5 @@ frontend/dist/
 backend/node_modules/
 frontend/node_modules/
 tests/tmp/
+__pycache__/
+*.pyc
