@@ -51,11 +51,13 @@ export async function importMasterScript(req, res, next) {
   try {
     const resultFile = req.files?.result_json?.[0];
     const evidenceFile = req.files?.evidence_raw?.[0];
+    const zipFile = req.files?.archive_zip?.[0];
     const result = await projectService.importMasterScriptResults(
       req.params.id,
       {
         resultFile,
         evidenceFile,
+        zipFile,
         checklist_type: req.body.checklist_type || 'TEMPLATE',
         checklist_id: req.body.checklist_id ? Number(req.body.checklist_id) : null,
       },

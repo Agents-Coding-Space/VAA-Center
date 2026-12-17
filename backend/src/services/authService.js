@@ -73,3 +73,24 @@ export async function createUser({ username, password, full_name, role = 'MEMBER
   ]);
   return res.rows[0];
 }
+
+export async function updateUser(targetUserId, { role, is_active, full_name }) {
+  const existing = await query('SELECT * FROM users WHERE id = $1', [targetUserId]);
+  if (existing.rows.length === 0) throw createHttpError(404, 'User not found', 'NOT_FOUND');
+  const cur = existing.rows[0];
+  if (role && !['ADMIN', 'MEMBER'].includes(role)) {
+    throw createHttpError(400, 'Invalid role', 'BAD_REQUEST');
+  }
+  const res = await query(
+    `UPDATE users SET role = $1, is_active = $2, full_name = $3
+     WHERE id = $4
+     RETURNING id, username, full_name, role, theme, is_active, created_at`,
+    [
+      role ?? cur.role,
+      is_active !== undefined ? Boolean(is_active) : cur.is_active,
+      full_name ?? cur.full_name,
+      targetUserId,
+    ]
+  );
+  return res.rows[0];
+}

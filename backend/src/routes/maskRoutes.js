@@ -1,9 +1,11 @@
 import { Router } from 'express';
+import multer from 'multer';
 import { requireAuth, ensureProjectAccess } from '../middlewares/auth.js';
 import * as maskService from '../services/maskService.js';
 import { query } from '../models/db.js';
 
 const router = Router();
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
 router.use(requireAuth);
 
 router.get('/:id/mask/preview', ensureProjectAccess, async (req, res, next) => {
@@ -49,6 +51,41 @@ router.post('/:id/mask/leak-check', ensureProjectAccess, async (req, res, next) 
   try {
     const leak = await maskService.runLeakCheck(req.params.id, req.body.data ?? req.body.text ?? '');
     res.json(leak);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/mask/docx', ensureProjectAccess, upload.single('docx'), async (req, res, next) => {
+  try {
+    const { buffer, leak_check } = await maskService.maskDocxBuffer(
+      Number(req.params.id),
+      req.file?.buffer
+    );
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="masked_${req.file?.originalname || 'report.docx'}"`);
+    res.setHeader('X-Leak-Count', String(leak_check.leak_count));
+    res.send(buffer);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/mask/unmask-docx', ensureProjectAccess, upload.single('docx'), async (req, res, next) => {
+  try {
+    const { buffer } = await maskService.unmaskDocxBuffer(
+      Number(req.params.id),
+      req.file?.buffer
+    );
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="unmasked_${req.file?.originalname || 'report.docx'}"`);
+    res.send(buffer);
   } catch (err) {
     next(err);
   }

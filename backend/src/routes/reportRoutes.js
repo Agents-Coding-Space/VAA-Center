@@ -64,7 +64,8 @@ router.post('/:id/reports/export-xlsx', ensureProjectAccess, async (req, res, ne
   try {
     const { file_name, buffer } = await reportService.generateXlsxReport(
       Number(req.params.id),
-      req.user.id
+      req.user.id,
+      req.body?.columns
     );
     res.setHeader(
       'Content-Type',

@@ -295,11 +295,80 @@ export async function listParserScripts() {
   return res.rows;
 }
 
-export async function createParserScript({ name, description, file_path }, userId) {
+export async function createParserScript({ name, description, file_path, file }, userId) {
+  let storedPath = file_path || 'custom_parser.js';
+  if (file) {
+    const dir = path.join(STORAGE_ROOT, 'parsers');
+    await fs.mkdir(dir, { recursive: true });
+    const safeName = `${Date.now()}_${file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    storedPath = path.posix.join('parsers', safeName);
+    await fs.writeFile(path.join(STORAGE_ROOT, storedPath), file.buffer);
+  }
   const res = await query(
     `INSERT INTO parser_scripts (name, description, file_path, is_default, created_by)
      VALUES ($1, $2, $3, FALSE, $4) RETURNING *`,
-    [name, description || '', file_path || 'custom_parser.js', userId]
+    [name || file?.originalname || 'Parser', description || '', storedPath, userId]
   );
   return res.rows[0];
+}
+
+export async function getParserScriptContent(parserId) {
+  const res = await query('SELECT * FROM parser_scripts WHERE id = $1', [parserId]);
+  if (res.rows.length === 0) throw createHttpError(404, 'Parser script not found', 'NOT_FOUND');
+  const row = res.rows[0];
+  let content = '';
+  try {
+    const p = path.isAbsolute(row.file_path)
+      ? row.file_path
+      : row.file_path.startsWith('src/')
+      ? path.join(process.cwd(), row.file_path)
+      : path.join(STORAGE_ROOT, row.file_path);
+    content = await fs.readFile(p, 'utf8');
+  } catch {
+    content = '// File unavailable';
+  }
+  return { parser: row, content };
+}
+
+export async function deleteParserScript(parserId) {
+  const res = await query('DELETE FROM parser_scripts WHERE id = $1 AND is_default = FALSE RETURNING id', [
+    parserId,
+  ]);
+  if (res.rows.length === 0) {
+    throw createHttpError(400, 'Cannot delete default or missing parser script', 'BAD_REQUEST');
+  }
+  return { deleted: true, id: Number(parserId) };
+}
+
+export async function attachPdfToTemplate(templateId, pdfFile) {
+  if (!pdfFile) throw createHttpError(400, '.pdf file is required', 'BAD_REQUEST');
+  const tRes = await query('SELECT * FROM template_checklists WHERE id = $1', [templateId]);
+  if (tRes.rows.length === 0) throw createHttpError(404, 'Template not found', 'NOT_FOUND');
+
+  const pdfData = await parseCisPdfAppendix(pdfFile.buffer);
+  const tcs = await query('SELECT id, stt, rationale, impact FROM template_testcases WHERE template_id = $1', [
+    templateId,
+  ]);
+
+  let enrichedCount = 0;
+  await withTransaction(async (client) => {
+    await client.query(`UPDATE template_checklists SET pdf_file_name = $1 WHERE id = $2`, [
+      pdfFile.originalname,
+      templateId,
+    ]);
+    for (const tc of tcs.rows) {
+      const enr = pdfData.enrichments?.[tc.stt];
+      if (enr && (enr.rationale || enr.impact)) {
+        await client.query(
+          `UPDATE template_testcases
+           SET rationale = COALESCE(NULLIF($1,''), rationale),
+               impact = COALESCE(NULLIF($2,''), impact)
+           WHERE id = $3`,
+          [enr.rationale || '', enr.impact || '', tc.id]
+        );
+        enrichedCount++;
+      }
+    }
+  });
+  return { template_id: Number(templateId), pdf_file_name: pdfFile.originalname, enriched_count: enrichedCount };
 }

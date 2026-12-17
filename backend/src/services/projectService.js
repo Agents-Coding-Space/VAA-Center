@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import unzipper from 'unzipper';
 import { query, withTransaction, createHttpError } from '../models/db.js';
 import { parseNessusXml, classifyOsFamily, detectVirtPlatform, buildUpdatedNessusXml } from '../parsers/nessusParser.js';
 import { regroupProjectVaFindings } from './vaGroupingService.js';
@@ -333,13 +334,22 @@ async function upsertAuditResultRow(client, runId, { testcase_id, stt, title, au
   }
 }
 
-export async function importMasterScriptResults(projectId, { resultFile, evidenceFile, checklist_type = 'TEMPLATE', checklist_id = null }, userId) {
-  if (!resultFile || !evidenceFile) {
-    throw createHttpError(400, 'Both result.json and evidence_raw.txt are required', 'BAD_REQUEST');
+export async function importMasterScriptResults(projectId, { resultFile, evidenceFile, zipFile, checklist_type = 'TEMPLATE', checklist_id = null }, userId) {
+  let rFile = resultFile;
+  let eFile = evidenceFile;
+  if (zipFile && (!rFile || !eFile)) {
+    const dir = await unzipper.Open.buffer(zipFile.buffer);
+    const jsonEntry = dir.files.find((f) => f.path.toLowerCase().endsWith('result.json'));
+    const txtEntry = dir.files.find((f) => f.path.toLowerCase().endsWith('evidence_raw.txt'));
+    if (jsonEntry) rFile = { buffer: await jsonEntry.buffer(), originalname: path.basename(jsonEntry.path) };
+    if (txtEntry) eFile = { buffer: await txtEntry.buffer(), originalname: path.basename(txtEntry.path) };
+  }
+  if (!rFile || !eFile) {
+    throw createHttpError(400, 'Both result.json and evidence_raw.txt (or a .zip containing them) are required', 'BAD_REQUEST');
   }
 
-  const resultText = resultFile.buffer.toString('utf8');
-  const evidenceText = evidenceFile.buffer.toString('utf8');
+  const resultText = rFile.buffer.toString('utf8');
+  const evidenceText = eFile.buffer.toString('utf8');
   let parsedResult;
   try {
     parsedResult = JSON.parse(resultText);

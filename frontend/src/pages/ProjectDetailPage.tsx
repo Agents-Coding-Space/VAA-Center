@@ -1,33 +1,48 @@
 import React, { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { apiRequest, downloadFile, getToken } from '../services/api';
+import { useToast } from '../components/ToastContext';
+import { useDebounce } from '../hooks/useDebounce';
 import { SideDrawer } from '../components/SideDrawer';
+import { FileDropzone } from '../components/FileDropzone';
 import { IconUpload, IconDownload, IconCheck, IconShield, IconSparkles } from '../components/SvgIcons';
 
-const STATUS_STYLE: Record<string, { bg: string; color: string; label: string }> = {
-  PASSED: { bg: '#C6EFCE', color: '#006100', label: 'Đạt' },
-  FAILED: { bg: '#FFC7CE', color: '#9C0006', label: 'Không đạt' },
-  CAUTION: { bg: '#FFE699', color: '#833C00', label: 'Cảnh báo' },
-  WARNING: { bg: '#FFEB9C', color: '#9C6500', label: 'Cần kiểm tra thủ công' },
-  ERROR: { bg: '#F8CBAD', color: '#833C00', label: 'Lỗi thực thi' },
-  'N/A': { bg: '#F2F2F2', color: '#595959', label: 'Không áp dụng' },
-  UNASSESSED: { bg: '#F2F2F2', color: '#595959', label: 'Chưa đánh giá' },
+const STATUS_META: Record<string, { css: string; label: string }> = {
+  PASSED: { css: 'status-PASSED', label: 'Đạt' },
+  FAILED: { css: 'status-FAILED', label: 'Không đạt' },
+  CAUTION: { css: 'status-CAUTION', label: 'Cảnh báo' },
+  WARNING: { css: 'status-WARNING', label: 'Cần kiểm tra thủ công' },
+  ERROR: { css: 'status-ERROR', label: 'Lỗi thực thi' },
+  'N/A': { css: 'status-NA', label: 'Không áp dụng' },
+  UNASSESSED: { css: 'status-UNASSESSED', label: 'Chưa đánh giá' },
 };
 
 export const ProjectDetailPage: React.FC = () => {
   const { id } = useParams();
+  const { notify } = useToast();
   const [overview, setOverview] = useState<any>(null);
   const [auditData, setAuditData] = useState<any>(null);
+  const [templates, setTemplates] = useState<any[]>([]);
+  const [customs, setCustoms] = useState<any[]>([]);
+
+  // Audit review filters & pagination
   const [filterReview, setFilterReview] = useState(false);
+  const [auditSearch, setAuditSearch] = useState('');
+  const debouncedAuditSearch = useDebounce(auditSearch, 250);
+  const [auditPage, setAuditPage] = useState(1);
+  const PAGE_SIZE = 50;
+
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkStatus, setBulkStatus] = useState('FAILED');
-  const [msg, setMsg] = useState('');
+  const [editingNoteId, setEditingNoteId] = useState<number | null>(null);
+  const [noteDraft, setNoteDraft] = useState('');
 
-  // Drawers
+  // Upload Dropzone state
   const [importOpen, setImportOpen] = useState(false);
-  const [nessusFile, setNessusFile] = useState<File | null>(null);
-  const [resultFile, setResultFile] = useState<File | null>(null);
-  const [evidenceFile, setEvidenceFile] = useState<File | null>(null);
+  const [nessusFiles, setNessusFiles] = useState<File[]>([]);
+  const [masterFiles, setMasterFiles] = useState<File[]>([]);
+  const [mapTarget, setMapTarget] = useState<string>(''); // "TEMPLATE:1" or "CUSTOM:2"
+  const [importing, setImporting] = useState(false);
   const [evidenceDrawer, setEvidenceDrawer] = useState<{ open: boolean; title: string; content: string }>({
     open: false,
     title: '',
@@ -39,22 +54,36 @@ export const ProjectDetailPage: React.FC = () => {
   const [execSummary, setExecSummary] = useState('');
   const [maskPreview, setMaskPreview] = useState<any>(null);
   const [keywordsText, setKeywordsText] = useState('');
+  const [aiPasteInput, setAiPasteInput] = useState('');
+  const [unmaskedPasteOut, setUnmaskedPasteOut] = useState('');
+  const [leakText, setLeakText] = useState('');
+  const [leakReport, setLeakReport] = useState<any>(null);
+  const [docxMaskFiles, setDocxMaskFiles] = useState<File[]>([]);
+  const [activeJobId, setActiveJobId] = useState<number | null>(null);
+  const [activeJobProgress, setActiveJobProgress] = useState<number>(0);
 
   // Report Builder state
   const [columns, setColumns] = useState<any[]>([]);
   const [newColLabel, setNewColLabel] = useState('');
-  const [syncFile, setSyncFile] = useState<File | null>(null);
+  const [newColDefault, setNewColDefault] = useState('');
+  const [syncFiles, setSyncFiles] = useState<File[]>([]);
 
   const loadAll = async () => {
-    const [ov, au, mp, pr] = await Promise.all([
+    const [ov, au, mp, pr, tRes, cRes] = await Promise.all([
       apiRequest(`/api/projects/${id}`),
-      apiRequest(`/api/projects/${id}/audit-results?filter_review=${filterReview}`),
+      apiRequest(
+        `/api/projects/${id}/audit-results?filter_review=${filterReview}&search=${encodeURIComponent(debouncedAuditSearch)}`
+      ),
       apiRequest(`/api/projects/${id}/mask/preview`).catch(() => null),
       apiRequest(`/api/projects/${id}/reports/presets`).catch(() => null),
+      apiRequest<{ templates: any[] }>('/api/templates').catch(() => ({ templates: [] })),
+      apiRequest<{ checklists: any[] }>('/api/custom-checklists').catch(() => ({ checklists: [] })),
     ]);
     setOverview(ov);
     setExecSummary(ov.project.executive_summary_vi || '');
     setAuditData(au);
+    setTemplates(tRes.templates || []);
+    setCustoms(cRes.checklists || []);
     if (mp) {
       setMaskPreview(mp);
       setKeywordsText((mp.custom_keywords || []).join(', '));
@@ -65,45 +94,93 @@ export const ProjectDetailPage: React.FC = () => {
   };
 
   useEffect(() => {
-    loadAll().catch((e) => setMsg(e.message));
-  }, [id, filterReview]);
+    loadAll().catch((e) => notify(e.message, 'error'));
+  }, [id, filterReview, debouncedAuditSearch]);
+
+  // Poll active background AI job and auto-refresh when finished
+  useEffect(() => {
+    if (!activeJobId) return;
+    const timer = setInterval(async () => {
+      try {
+        const res = await apiRequest<{ job: any }>(`/api/jobs/${activeJobId}`);
+        setActiveJobProgress(res.job.progress || 0);
+        if (res.job.status === 'DONE') {
+          clearInterval(timer);
+          setActiveJobId(null);
+          notify('Tác vụ AI nền đã hoàn thành!', 'success');
+          await loadAll();
+        } else if (res.job.status === 'FAILED') {
+          clearInterval(timer);
+          setActiveJobId(null);
+          notify(`Tác vụ AI lỗi: ${res.job.error_message}`, 'error');
+        }
+      } catch {
+        clearInterval(timer);
+        setActiveJobId(null);
+      }
+    }, 1200);
+    return () => clearInterval(timer);
+  }, [activeJobId]);
+
+  const parseMapTarget = () => {
+    if (!mapTarget) return { checklist_type: 'TEMPLATE', checklist_id: '' };
+    const [t, cid] = mapTarget.split(':');
+    return { checklist_type: t, checklist_id: cid };
+  };
 
   const handleImportNessus = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!nessusFile) return;
-    const fd = new FormData();
-    fd.append('nessus', nessusFile);
+    if (nessusFiles.length === 0) return;
+    setImporting(true);
+    const { checklist_type, checklist_id } = parseMapTarget();
     try {
-      const res = await apiRequest(`/api/projects/${id}/import-nessus`, { method: 'POST', body: fd });
-      setMsg(
-        `Import .nessus thành công: ${res.imported_hosts} host, ${res.imported_va} VA, ${res.imported_compliance} compliance.`
-      );
-      setNessusFile(null);
+      let totalHosts = 0;
+      let totalVa = 0;
+      for (const f of nessusFiles) {
+        const fd = new FormData();
+        fd.append('nessus', f);
+        fd.append('checklist_type', checklist_type);
+        if (checklist_id) fd.append('checklist_id', checklist_id);
+        const res = await apiRequest(`/api/projects/${id}/import-nessus`, { method: 'POST', body: fd });
+        totalHosts += res.imported_hosts;
+        totalVa += res.imported_va;
+      }
+      notify(`Đã nạp ${nessusFiles.length} file .nessus (${totalHosts} host, ${totalVa} VA).`, 'success');
+      setNessusFiles([]);
       setImportOpen(false);
       await loadAll();
     } catch (err: any) {
-      setMsg(err.message);
+      notify(err.message, 'error');
+    } finally {
+      setImporting(false);
     }
   };
 
   const handleImportMaster = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!resultFile || !evidenceFile) return;
-    const fd = new FormData();
-    fd.append('result_json', resultFile);
-    fd.append('evidence_raw', evidenceFile);
+    if (masterFiles.length === 0) return;
+    setImporting(true);
+    const { checklist_type, checklist_id } = parseMapTarget();
     try {
-      const res = await apiRequest(`/api/projects/${id}/import-master-script`, {
-        method: 'POST',
-        body: fd,
-      });
-      setMsg(`Import Master-Script thành công (${res.imported_results} mục, SHA-256 hợp lệ).`);
-      setResultFile(null);
-      setEvidenceFile(null);
+      const fd = new FormData();
+      const zipF = masterFiles.find((f) => f.name.toLowerCase().endsWith('.zip'));
+      const jsonF = masterFiles.find((f) => f.name.toLowerCase().endsWith('.json'));
+      const txtF = masterFiles.find((f) => f.name.toLowerCase().endsWith('.txt'));
+      if (zipF) fd.append('archive_zip', zipF);
+      if (jsonF) fd.append('result_json', jsonF);
+      if (txtF) fd.append('evidence_raw', txtF);
+      fd.append('checklist_type', checklist_type);
+      if (checklist_id) fd.append('checklist_id', checklist_id);
+
+      const res = await apiRequest(`/api/projects/${id}/import-master-script`, { method: 'POST', body: fd });
+      notify(`Import Master-Script thành công (${res.imported_results} mục, SHA-256 hợp lệ).`, 'success');
+      setMasterFiles([]);
       setImportOpen(false);
       await loadAll();
     } catch (err: any) {
-      setMsg(err.message);
+      notify(err.message, 'error');
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -123,7 +200,21 @@ export const ProjectDetailPage: React.FC = () => {
       await loadAll();
     } catch (err: any) {
       setAuditData((prev: any) => ({ ...prev, results: prevResults }));
-      setMsg(err.message);
+      notify(err.message, 'error');
+    }
+  };
+
+  const saveInlineNote = async (row: any) => {
+    try {
+      await apiRequest(`/api/projects/${id}/audit-results/${row.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ note: noteDraft, version: row.version }),
+      });
+      setEditingNoteId(null);
+      notify('Đã cập nhật ghi chú.', 'success');
+      await loadAll();
+    } catch (err: any) {
+      notify(err.message, 'error');
     }
   };
 
@@ -134,6 +225,7 @@ export const ProjectDetailPage: React.FC = () => {
       body: JSON.stringify({ result_ids: selectedIds, status: bulkStatus }),
     });
     setSelectedIds([]);
+    notify('Đã cập nhật trạng thái hàng loạt.', 'success');
     await loadAll();
   };
 
@@ -151,8 +243,26 @@ export const ProjectDetailPage: React.FC = () => {
       method: 'POST',
       body: JSON.stringify({ product: g.product, action_type: g.action_type, title_vi: g.title_vi }),
     });
-    setMsg(`Đã lưu nhóm "${g.title_vi}" vào VA Cache.`);
+    notify(`Đã lưu nhóm "${g.title_vi}" vào VA Cache.`, 'success');
     await loadAll();
+  };
+
+  const triggerAiJob = async (endpoint: string, body: any = {}) => {
+    try {
+      const res = await apiRequest<{ job: any }>(`/api/projects/${id}/ai/${endpoint}`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      if (res.job) {
+        setActiveJobId(res.job.id);
+        setActiveJobProgress(5);
+        notify(`Đang chạy tác vụ AI #${res.job.id}...`, 'info');
+      } else {
+        await loadAll();
+      }
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
   };
 
   const saveKeywords = async () => {
@@ -164,35 +274,55 @@ export const ProjectDetailPage: React.FC = () => {
       method: 'POST',
       body: JSON.stringify({ keywords: list }),
     });
-    setMsg('Đã cập nhật từ khóa Mask.');
+    notify('Đã cập nhật từ khóa Mask.', 'success');
     await loadAll();
   };
 
-  const generateExecSummaryAi = async () => {
-    try {
-      const res = await apiRequest(`/api/projects/${id}/ai/exec-summary`, {
-        method: 'POST',
-        body: JSON.stringify({ sync: true }),
-      });
-      setExecSummary(res.summary);
-      setMsg('Đã sinh nháp Executive Summary (chỉ gửi thống kê đã Mask).');
-      await loadAll();
-    } catch (err: any) {
-      setMsg(err.message);
-    }
-  };
-
-  const saveExecSummary = async () => {
-    await apiRequest(`/api/projects/${id}/ai/exec-summary`, {
-      method: 'PATCH',
-      body: JSON.stringify({ executive_summary_vi: execSummary }),
+  const runUnmaskPaste = async () => {
+    const res = await apiRequest<{ unmasked: string }>(`/api/projects/${id}/mask/unmask`, {
+      method: 'POST',
+      body: JSON.stringify({ text: aiPasteInput }),
     });
-    setMsg('Đã lưu Executive Summary.');
-    await loadAll();
+    setUnmaskedPasteOut(res.unmasked);
+    notify('Đã giải mã (Unmask) kết quả AI.', 'success');
   };
 
-  const exportCustomDocx = async () => {
-    const res = await fetch(`/api/projects/${id}/reports/export-docx`, {
+  const runStandaloneLeakCheck = async () => {
+    const res = await apiRequest(`/api/projects/${id}/mask/leak-check`, {
+      method: 'POST',
+      body: JSON.stringify({ text: leakText }),
+    });
+    setLeakReport(res);
+  };
+
+  const handleDocxTransform = async (mode: 'docx' | 'unmask-docx') => {
+    if (docxMaskFiles.length === 0) return;
+    const fd = new FormData();
+    fd.append('docx', docxMaskFiles[0]);
+    const res = await fetch(`/api/projects/${id}/mask/${mode}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${getToken()}` },
+      body: fd,
+    });
+    if (!res.ok) {
+      notify(`Lỗi xử lý .docx (${res.status})`, 'error');
+      return;
+    }
+    const leakCnt = res.headers.get('X-Leak-Count');
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${mode === 'docx' ? 'masked' : 'unmasked'}_${docxMaskFiles[0].name}`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    notify(
+      mode === 'docx' ? `Đã Mask .docx (Leak Check: ${leakCnt || 0} rò rỉ).` : 'Đã Unmask .docx thành công.',
+      'success'
+    );
+  };
+
+  const exportReport = async (type: 'docx' | 'xlsx') => {
+    const res = await fetch(`/api/projects/${id}/reports/export-${type}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -201,52 +331,55 @@ export const ProjectDetailPage: React.FC = () => {
       body: JSON.stringify({ columns }),
     });
     if (!res.ok) {
-      setMsg(`Xuất DOCX thất bại (${res.status})`);
+      notify(`Xuất ${type.toUpperCase()} thất bại (${res.status})`, 'error');
       return;
     }
     const blob = await res.blob();
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `NCS_Report_${overview.project.code}.docx`;
+    a.download = `NCS_Report_${overview.project.code}.${type}`;
     a.click();
     URL.revokeObjectURL(a.href);
-  };
-
-  const saveColumnPreset = async () => {
-    await apiRequest(`/api/projects/${id}/reports/presets`, {
-      method: 'POST',
-      body: JSON.stringify({ presets: columns }),
-    });
-    setMsg('Đã lưu cấu hình cột DOCX cá nhân.');
+    notify(`Đã xuất báo cáo ${type.toUpperCase()} chuẩn NCS.`, 'success');
   };
 
   const handleReverseSync = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!syncFile) return;
+    if (syncFiles.length === 0) return;
     const fd = new FormData();
-    fd.append('report', syncFile);
-    const res = await apiRequest(`/api/projects/${id}/reports/sync`, { method: 'POST', body: fd });
-    setMsg(`Đồng bộ ngược thành công: cập nhật ${res.updated_rows} dòng, Tỉ lệ Đạt mới: ${res.summary.pass_rate}%.`);
-    setSyncFile(null);
-    await loadAll();
+    fd.append('report', syncFiles[0]);
+    try {
+      const res = await apiRequest(`/api/projects/${id}/reports/sync`, { method: 'POST', body: fd });
+      notify(
+        `Đồng bộ ngược thành công: cập nhật ${res.updated_rows} dòng, Tỉ lệ Đạt: ${res.summary.pass_rate}%.`,
+        'success'
+      );
+      setSyncFiles([]);
+      await loadAll();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
   };
 
   if (!overview) return <div>Đang tải dự án...</div>;
   const summary = auditData?.summary || overview.audit_summary;
+  const allRows = auditData?.results || [];
+  const totalPages = Math.max(1, Math.ceil(allRows.length / PAGE_SIZE));
+  const pagedRows = allRows.slice((auditPage - 1) * PAGE_SIZE, auditPage * PAGE_SIZE);
 
   return (
     <div className="flex-col gap-4">
-      <div className="flex items-center justify-between" style={{ flexWrap: 'wrap', gap: 10 }}>
+      <div className="flex items-center justify-between" style={{ flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <h2 style={{ margin: 0, fontSize: 18 }}>
+          <h2>
             {overview.project.code} — {overview.project.name}
           </h2>
-          <p className="text-muted" style={{ margin: '2px 0 0' }}>
+          <p className="page-desc">
             Khách hàng: {overview.project.customer_name} · Thiết bị: {overview.hosts.length} · Nhóm VA:{' '}
             {overview.va_groups.length}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex gap-2" style={{ flexWrap: 'wrap' }}>
           <button className="btn btn-primary" onClick={() => setImportOpen(true)}>
             <IconUpload />
             <span>Nạp .nessus / Master-Script</span>
@@ -261,37 +394,55 @@ export const ProjectDetailPage: React.FC = () => {
         </div>
       </div>
 
-      {msg && (
-        <div className="card" style={{ padding: '10px 14px', borderColor: 'var(--accent)' }}>
-          {msg}
-        </div>
-      )}
-
-      <div className="card flex items-center justify-between" style={{ flexWrap: 'wrap', gap: 12 }}>
-        <div className="flex items-center gap-3">
-          <div>
-            <div className="text-muted">Tỉ lệ Đạt chuẩn (Đạt / (Tổng - N/A))</div>
-            <strong style={{ fontSize: 22 }}>{summary.pass_rate}%</strong>
+      {/* Live Audit Summary Bar + 1-Click AI Toolbar */}
+      <div className="card flex-col gap-3">
+        <div className="flex items-center justify-between" style={{ flexWrap: 'wrap', gap: 12 }}>
+          <div className="flex items-center gap-4">
+            <div>
+              <div className="text-muted">Tỉ lệ Đạt chuẩn (Đạt / (Tổng - N/A))</div>
+              <strong style={{ fontSize: 24 }}>{summary.pass_rate}%</strong>
+            </div>
+            {summary.summary_stale && (
+              <span className="badge badge-warning">Tóm tắt AI cần cập nhật theo số liệu mới</span>
+            )}
           </div>
-          {summary.summary_stale && (
-            <span className="badge badge-warning">Tóm tắt AI cần cập nhật theo số liệu mới</span>
-          )}
+          <div className="flex gap-2" style={{ flexWrap: 'wrap' }}>
+            {Object.entries(summary.counts || {}).map(([k, v]: any) => {
+              const meta = STATUS_META[k] || STATUS_META.UNASSESSED;
+              return (
+                <span key={k} className={`badge ${meta.css}`}>
+                  {meta.label}: {v}
+                </span>
+              );
+            })}
+          </div>
         </div>
-        <div className="flex gap-2" style={{ flexWrap: 'wrap' }}>
-          {Object.entries(summary.counts || {}).map(([k, v]: any) => {
-            const st = STATUS_STYLE[k] || STATUS_STYLE.UNASSESSED;
-            return (
-              <span key={k} className="badge" style={{ background: st.bg, color: st.color }}>
-                {st.label}: {v}
-              </span>
-            );
-          })}
+
+        <div className="flex items-center gap-2" style={{ flexWrap: 'wrap', borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+          <strong style={{ fontSize: 13.5 }}>AI 1-Click (Mask → AI → Unmask):</strong>
+          <button className="btn btn-sm" onClick={() => triggerAiJob('translate-va', { force: false })}>
+            <IconSparkles /> AI Việt hóa VA
+          </button>
+          <button className="btn btn-sm" onClick={() => triggerAiJob('translate-audit', { force: false })}>
+            <IconSparkles /> AI Tóm tắt Audit
+          </button>
+          <button className="btn btn-sm" onClick={() => triggerAiJob('suggest-va-group', { async: true })}>
+            <IconSparkles /> AI Gợi ý nhóm VA
+          </button>
+          <button className="btn btn-primary btn-sm" onClick={() => triggerAiJob('exec-summary', {})}>
+            <IconSparkles /> AI Tóm tắt điều hành
+          </button>
+          {activeJobId && (
+            <span className="badge badge-info">
+              Job #{activeJobId}: {activeJobProgress}%
+            </span>
+          )}
         </div>
       </div>
 
       <div className="flex gap-2" style={{ flexWrap: 'wrap' }}>
         <button className={`btn ${activeTab === 'audit' ? 'btn-primary' : ''}`} onClick={() => setActiveTab('audit')}>
-          Rà soát Audit ({auditData?.results?.length || 0})
+          Rà soát Audit ({allRows.length})
         </button>
         <button className={`btn ${activeTab === 'va' ? 'btn-primary' : ''}`} onClick={() => setActiveTab('va')}>
           Nhóm lỗ hổng VA ({overview.va_groups.length})
@@ -300,7 +451,7 @@ export const ProjectDetailPage: React.FC = () => {
           Thiết bị ({overview.hosts.length})
         </button>
         <button className={`btn ${activeTab === 'ai' ? 'btn-primary' : ''}`} onClick={() => setActiveTab('ai')}>
-          Mask &amp; AI Workspace
+          Mask / Leak Check &amp; AI
         </button>
         <button className={`btn ${activeTab === 'reports' ? 'btn-primary' : ''}`} onClick={() => setActiveTab('reports')}>
           Báo cáo DOCX/XLSX &amp; Đồng bộ ngược
@@ -309,17 +460,32 @@ export const ProjectDetailPage: React.FC = () => {
 
       {activeTab === 'audit' && (
         <div className="card flex-col gap-3">
-          <div className="flex items-center justify-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-            <button
-              className={`btn btn-sm ${filterReview ? 'btn-primary' : ''}`}
-              onClick={() => setFilterReview(!filterReview)}
-            >
-              Lọc nhanh: Cần duyệt (Warning/Error/Caution)
-            </button>
+          <div className="flex items-center justify-between" style={{ flexWrap: 'wrap', gap: 10 }}>
+            <div className="flex items-center gap-2" style={{ flex: 1, minWidth: 280 }}>
+              <input
+                className="input"
+                style={{ maxWidth: 340 }}
+                placeholder="Tìm STT, tiêu đề, ghi chú..."
+                value={auditSearch}
+                onChange={(e) => {
+                  setAuditSearch(e.target.value);
+                  setAuditPage(1);
+                }}
+              />
+              <button
+                className={`btn btn-sm ${filterReview ? 'btn-primary' : ''}`}
+                onClick={() => {
+                  setFilterReview(!filterReview);
+                  setAuditPage(1);
+                }}
+              >
+                Lọc nhanh: Cần duyệt (Warning/Error/Caution)
+              </button>
+            </div>
             {selectedIds.length > 0 && (
               <div className="flex items-center gap-2">
                 <select className="select" style={{ width: 170 }} value={bulkStatus} onChange={(e) => setBulkStatus(e.target.value)}>
-                  {Object.keys(STATUS_STYLE).map((s) => (
+                  {Object.keys(STATUS_META).map((s) => (
                     <option key={s} value={s}>
                       {s}
                     </option>
@@ -338,15 +504,16 @@ export const ProjectDetailPage: React.FC = () => {
                 <tr>
                   <th style={{ width: 34 }}></th>
                   <th>Host</th>
-                  <th>STT</th>
-                  <th>Tiêu đề</th>
-                  <th style={{ width: 190 }}>Trạng thái</th>
-                  <th style={{ width: 120 }}>Bằng chứng</th>
+                  <th style={{ width: 95 }}>STT</th>
+                  <th>Tiêu đề &amp; Tóm tắt</th>
+                  <th style={{ width: 205 }}>Trạng thái</th>
+                  <th style={{ width: 210 }}>Ghi chú lý do</th>
+                  <th style={{ width: 100 }}>Bằng chứng</th>
                 </tr>
               </thead>
               <tbody>
-                {(auditData?.results || []).map((r: any) => {
-                  const st = STATUS_STYLE[r.status] || STATUS_STYLE.UNASSESSED;
+                {pagedRows.map((r: any) => {
+                  const meta = STATUS_META[r.status] || STATUS_META.UNASSESSED;
                   return (
                     <tr key={r.id}>
                       <td>
@@ -366,6 +533,7 @@ export const ProjectDetailPage: React.FC = () => {
                       </td>
                       <td>
                         <div>{r.title}</div>
+                        {r.actual_summary_vi && <div className="text-muted">VI: {r.actual_summary_vi}</div>}
                         <div className="text-muted">
                           Auto: {r.auto_status}{' '}
                           {r.is_manual_override && <span className="badge badge-info">Đã chốt tay</span>}
@@ -373,17 +541,43 @@ export const ProjectDetailPage: React.FC = () => {
                       </td>
                       <td>
                         <select
-                          className="select"
-                          style={{ background: st.bg, color: st.color, fontWeight: 600 }}
+                          className={`select ${meta.css}`}
+                          style={{ fontWeight: 600 }}
                           value={r.status}
                           onChange={(e) => handleInlineStatusChange(r, e.target.value)}
                         >
-                          {Object.keys(STATUS_STYLE).map((k) => (
+                          {Object.keys(STATUS_META).map((k) => (
                             <option key={k} value={k}>
-                              {k} ({STATUS_STYLE[k].label})
+                              {k} ({STATUS_META[k].label})
                             </option>
                           ))}
                         </select>
+                      </td>
+                      <td>
+                        {editingNoteId === r.id ? (
+                          <div className="flex gap-2">
+                            <input
+                              className="input"
+                              style={{ height: 32 }}
+                              value={noteDraft}
+                              onChange={(e) => setNoteDraft(e.target.value)}
+                            />
+                            <button className="btn btn-primary btn-sm" onClick={() => saveInlineNote(r)}>
+                              Lưu
+                            </button>
+                          </div>
+                        ) : (
+                          <div
+                            onClick={() => {
+                              setEditingNoteId(r.id);
+                              setNoteDraft(r.note || '');
+                            }}
+                            style={{ cursor: 'pointer', minHeight: 24 }}
+                            title="Bấm để sửa ghi chú"
+                          >
+                            {r.note || <span className="text-muted">+ Thêm ghi chú</span>}
+                          </div>
+                        )}
                       </td>
                       <td>
                         <button className="btn btn-sm" onClick={() => openEvidence(r)}>
@@ -396,6 +590,26 @@ export const ProjectDetailPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between">
+              <span className="text-muted">
+                Trang {auditPage} / {totalPages} (Tổng {allRows.length} dòng)
+              </span>
+              <div className="flex gap-2">
+                <button className="btn btn-sm" disabled={auditPage <= 1} onClick={() => setAuditPage((p) => p - 1)}>
+                  Trước
+                </button>
+                <button
+                  className="btn btn-sm"
+                  disabled={auditPage >= totalPages}
+                  onClick={() => setAuditPage((p) => p + 1)}
+                >
+                  Sau
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -403,7 +617,7 @@ export const ProjectDetailPage: React.FC = () => {
         <div className="card flex-col gap-3">
           <div className="flex items-center gap-2">
             <IconShield />
-            <strong>Gom nhóm VA theo [Product + Action] — Zero-Miss Check Active</strong>
+            <h3>Gom nhóm VA theo [Product + Action] — Zero-Miss Check Active</h3>
           </div>
           <div className="table-wrap">
             <table>
@@ -411,7 +625,7 @@ export const ProjectDetailPage: React.FC = () => {
                 <tr>
                   <th>Sản phẩm</th>
                   <th>Loại</th>
-                  <th>Tiêu đề nhóm</th>
+                  <th>Tiêu đề &amp; Việt hóa</th>
                   <th>Crit / High / Med / Low</th>
                   <th>CVSS Max</th>
                   <th>Thao tác</th>
@@ -426,7 +640,10 @@ export const ProjectDetailPage: React.FC = () => {
                     <td>
                       <span className="badge badge-info">{g.action_type}</span>
                     </td>
-                    <td>{g.title_vi}</td>
+                    <td>
+                      <div>{g.title_vi}</div>
+                      {g.impact_vi && <div className="text-muted">Ảnh hưởng: {g.impact_vi}</div>}
+                    </td>
                     <td>
                       <span className="badge badge-danger">C:{g.count_crit}</span>{' '}
                       <span className="badge badge-warning">H:{g.count_high}</span>{' '}
@@ -491,51 +708,143 @@ export const ProjectDetailPage: React.FC = () => {
       )}
 
       {activeTab === 'ai' && (
-        <div className="grid-2">
-          <div className="card flex-col gap-3">
-            <strong>Cổng Ẩn danh 2 Chiều (Mask / Diff Preview)</strong>
-            <div className="text-muted">Từ khóa khách hàng (cách nhau bằng dấu phẩy)</div>
-            <div className="flex gap-2">
-              <input className="input" value={keywordsText} onChange={(e) => setKeywordsText(e.target.value)} />
-              <button className="btn btn-sm" onClick={saveKeywords}>
-                Lưu
+        <div className="flex-col gap-4">
+          <div className="grid-2">
+            <div className="card flex-col gap-3">
+              <h3>Cổng Ẩn danh 2 Chiều (Mask / Diff Preview)</h3>
+              <label className="form-label">Từ khóa khách hàng (cách nhau bằng dấu phẩy)</label>
+              <div className="flex gap-2">
+                <input className="input" value={keywordsText} onChange={(e) => setKeywordsText(e.target.value)} />
+                <button className="btn btn-sm" onClick={saveKeywords}>
+                  Lưu
+                </button>
+              </div>
+              {maskPreview && (
+                <>
+                  <div className="text-muted">Dữ liệu gốc:</div>
+                  <div className="code-block">{maskPreview.sample_original}</div>
+                  <div className="text-muted">Sau Mask (chế độ xem trước chỉ đọc):</div>
+                  <div className="code-block">{maskPreview.sample_masked}</div>
+                </>
+              )}
+              <button
+                className="btn btn-sm"
+                onClick={() =>
+                  downloadFile(`/api/projects/${id}/mask/workspace-export`, `ai_workspace_masked_${id}.json`)
+                }
+              >
+                <IconDownload /> Xuất gói sạch AI Workspace (.json)
               </button>
             </div>
-            {maskPreview && (
-              <>
-                <div className="text-muted">Gốc:</div>
-                <div className="code-block">{maskPreview.sample_original}</div>
-                <div className="text-muted">Sau Mask (0 rò rỉ):</div>
-                <div className="code-block">{maskPreview.sample_masked}</div>
-              </>
-            )}
-            <button
-              className="btn btn-sm"
-              onClick={() =>
-                downloadFile(`/api/projects/${id}/mask/workspace-export`, `ai_workspace_masked_${id}.json`)
-              }
-            >
-              <IconDownload /> Xuất gói sạch AI Workspace
-            </button>
+
+            <div className="card flex-col gap-3">
+              <div className="flex items-center justify-between">
+                <h3>Tóm tắt Hiện trạng &amp; Kết luận</h3>
+                <button className="btn btn-primary btn-sm" onClick={() => triggerAiJob('exec-summary', {})}>
+                  <IconSparkles /> AI 1-Click Tóm tắt
+                </button>
+              </div>
+              <textarea
+                className="textarea"
+                rows={7}
+                value={execSummary}
+                onChange={(e) => setExecSummary(e.target.value)}
+                placeholder="Nhấn AI 1-Click Tóm tắt (chỉ gửi thống kê tổng hợp đã mask) hoặc soạn thủ công..."
+              />
+              <button
+                className="btn btn-sm"
+                onClick={async () => {
+                  await apiRequest(`/api/projects/${id}/ai/exec-summary`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ executive_summary_vi: execSummary }),
+                  });
+                  notify('Đã lưu Executive Summary.', 'success');
+                  await loadAll();
+                }}
+              >
+                <IconCheck /> Lưu Executive Summary
+              </button>
+            </div>
           </div>
 
-          <div className="card flex-col gap-3">
-            <div className="flex items-center justify-between">
-              <strong>Tóm tắt Hiện trạng &amp; Kết luận (Executive Summary)</strong>
-              <button className="btn btn-primary btn-sm" onClick={generateExecSummaryAi}>
-                <IconSparkles /> AI 1-Click Tóm tắt
+          <div className="grid-2">
+            <div className="card flex-col gap-3">
+              <h3>Giải mã kết quả AI (Unmask)</h3>
+              <textarea
+                className="textarea"
+                rows={4}
+                placeholder="Dán văn bản chứa token [IP_001], [HOST_001], [DOMAIN_001] trả về từ AI..."
+                value={aiPasteInput}
+                onChange={(e) => setAiPasteInput(e.target.value)}
+              />
+              <button className="btn btn-primary btn-sm" onClick={runUnmaskPaste} disabled={!aiPasteInput}>
+                Giải mã Unmask
               </button>
+              {unmaskedPasteOut && <div className="code-block">{unmaskedPasteOut}</div>}
             </div>
-            <textarea
-              className="textarea"
-              rows={8}
-              value={execSummary}
-              onChange={(e) => setExecSummary(e.target.value)}
-              placeholder="Nhấn AI 1-Click Tóm tắt (chỉ gửi thống kê tổng hợp đã mask) hoặc soạn thủ công..."
-            />
-            <button className="btn btn-sm" onClick={saveExecSummary}>
-              <IconCheck /> Lưu Executive Summary
-            </button>
+
+            <div className="card flex-col gap-3">
+              <h3>Mask / Unmask File .docx &amp; Leak Check độc lập</h3>
+              <FileDropzone
+                label="Chọn file .docx để Mask hoặc Unmask giữ nguyên định dạng"
+                accept=".docx"
+                files={docxMaskFiles}
+                onChange={setDocxMaskFiles}
+              />
+              <div className="flex gap-2">
+                <button
+                  className="btn btn-sm"
+                  disabled={docxMaskFiles.length === 0}
+                  onClick={() => handleDocxTransform('docx')}
+                >
+                  Mask .docx + Leak Check
+                </button>
+                <button
+                  className="btn btn-sm"
+                  disabled={docxMaskFiles.length === 0}
+                  onClick={() => handleDocxTransform('unmask-docx')}
+                >
+                  Unmask .docx
+                </button>
+              </div>
+              <textarea
+                className="textarea"
+                rows={2}
+                placeholder="Dán văn bản cần kiểm tra rò rỉ (IPv4/IPv6/Email/Domain/X.509)..."
+                value={leakText}
+                onChange={(e) => setLeakText(e.target.value)}
+              />
+              <button className="btn btn-sm" onClick={runStandaloneLeakCheck}>
+                Chạy Leak Check
+              </button>
+              {leakReport && (
+                <div>
+                  <span className={`badge ${leakReport.passed ? 'badge-success' : 'badge-danger'}`}>
+                    {leakReport.passed ? 'PASS: 0 rò rỉ' : `CẢNH BÁO: ${leakReport.leak_count} mục nghi rò rỉ`}
+                  </span>
+                  {leakReport.leaks?.length > 0 && (
+                    <div className="table-wrap mt-2">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Loại</th>
+                            <th>Giá trị nghi rò rỉ</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {leakReport.leaks.map((l: any, i: number) => (
+                            <tr key={i}>
+                              <td>{l.type}</td>
+                              <td>{l.value}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -543,13 +852,13 @@ export const ProjectDetailPage: React.FC = () => {
       {activeTab === 'reports' && (
         <div className="grid-2">
           <div className="card flex-col gap-3">
-            <strong>Tùy biến Cột Báo cáo DOCX</strong>
+            <h3>Xuất Báo cáo Chuẩn NCS (SAMPLE.docx) &amp; Tùy biến Cột</h3>
             <div className="flex-col gap-2">
               {columns.map((c, idx) => (
                 <div
                   key={c.key}
                   className="flex items-center justify-between"
-                  style={{ padding: '6px 10px', border: '1px solid var(--border)', borderRadius: 6 }}
+                  style={{ padding: '8px 12px', border: '1px solid var(--border)', borderRadius: 8 }}
                 >
                   <label className="flex items-center gap-2">
                     <input
@@ -590,63 +899,75 @@ export const ProjectDetailPage: React.FC = () => {
                 </div>
               ))}
             </div>
-            <div className="flex gap-2">
+            <div className="grid-2">
               <input
                 className="input"
-                placeholder="Thêm cột tùy chỉnh..."
+                placeholder="Tên cột tùy chỉnh..."
                 value={newColLabel}
                 onChange={(e) => setNewColLabel(e.target.value)}
               />
-              <button
-                className="btn btn-sm"
-                onClick={() => {
-                  if (!newColLabel.trim()) return;
-                  setColumns([...columns, { key: `custom_${Date.now()}`, label: newColLabel.trim(), enabled: true }]);
-                  setNewColLabel('');
-                }}
-              >
-                Thêm
-              </button>
+              <div className="flex gap-2">
+                <input
+                  className="input"
+                  placeholder="Giá trị mặc định"
+                  value={newColDefault}
+                  onChange={(e) => setNewColDefault(e.target.value)}
+                />
+                <button
+                  className="btn btn-sm"
+                  onClick={() => {
+                    if (!newColLabel.trim()) return;
+                    setColumns([
+                      ...columns,
+                      {
+                        key: `custom_${Date.now()}`,
+                        label: newColLabel.trim(),
+                        defaultValue: newColDefault.trim(),
+                        enabled: true,
+                      },
+                    ]);
+                    setNewColLabel('');
+                    setNewColDefault('');
+                  }}
+                >
+                  Thêm
+                </button>
+              </div>
             </div>
-            <div className="flex gap-2">
-              <button className="btn btn-sm" onClick={saveColumnPreset}>
-                Lưu Preset cá nhân
-              </button>
-              <button className="btn btn-primary btn-sm" onClick={exportCustomDocx}>
-                <IconDownload /> Xuất Báo cáo .docx
-              </button>
+            <div className="flex gap-2" style={{ flexWrap: 'wrap' }}>
               <button
                 className="btn btn-sm"
                 onClick={async () => {
-                  const res = await fetch(`/api/projects/${id}/reports/export-xlsx`, {
+                  await apiRequest(`/api/projects/${id}/reports/presets`, {
                     method: 'POST',
-                    headers: { Authorization: `Bearer ${getToken()}` },
+                    body: JSON.stringify({ presets: columns }),
                   });
-                  const blob = await res.blob();
-                  const a = document.createElement('a');
-                  a.href = URL.createObjectURL(blob);
-                  a.download = `NCS_Report_${overview.project.code}.xlsx`;
-                  a.click();
-                  URL.revokeObjectURL(a.href);
+                  notify('Đã lưu cấu hình cột cá nhân.', 'success');
                 }}
               >
-                Xuất .xlsx
+                Lưu Preset cá nhân
+              </button>
+              <button className="btn btn-primary btn-sm" onClick={() => exportReport('docx')}>
+                <IconDownload /> Xuất Báo cáo .docx
+              </button>
+              <button className="btn btn-sm" onClick={() => exportReport('xlsx')}>
+                <IconDownload /> Xuất .xlsx
               </button>
             </div>
           </div>
 
           <form onSubmit={handleReverseSync} className="card flex-col gap-3">
-            <strong>Đồng bộ Ngược từ File .docx / .xlsx Đã Sửa Tay</strong>
-            <p className="text-muted" style={{ margin: 0 }}>
-              Tải lên file .docx hoặc .xlsx đã chỉnh sửa trạng thái Audit ngoài Word/Excel — hệ thống tự cập nhật lại số liệu và Tỉ lệ Đạt chuẩn mà vẫn giữ nguyên nhận xét thủ công.
+            <h3>Đồng bộ Ngược từ File .docx / .xlsx Đã Sửa Tay</h3>
+            <p className="page-desc">
+              Tải lên file .docx hoặc .xlsx đã chỉnh sửa trạng thái Audit ngoài Word/Excel — hệ thống tự tính lại Tỉ lệ Đạt chuẩn và giữ nguyên nhận xét thủ công.
             </p>
-            <input
-              className="input"
-              type="file"
+            <FileDropzone
+              label="Chọn file .docx hoặc .xlsx đã chỉnh sửa"
               accept=".docx,.xlsx"
-              onChange={(e) => setSyncFile(e.target.files?.[0] || null)}
+              files={syncFiles}
+              onChange={setSyncFiles}
             />
-            <button className="btn btn-primary btn-sm" disabled={!syncFile}>
+            <button className="btn btn-primary btn-sm" disabled={syncFiles.length === 0}>
               <IconUpload /> Đồng bộ Ngược
             </button>
           </form>
@@ -655,36 +976,47 @@ export const ProjectDetailPage: React.FC = () => {
 
       <SideDrawer open={importOpen} title="Nạp dữ liệu Scan / Master-Script" onClose={() => setImportOpen(false)}>
         <div className="flex-col gap-4">
-          <form onSubmit={handleImportNessus} className="card flex-col gap-2">
-            <strong>1. Import file .nessus</strong>
-            <input
-              className="input"
-              type="file"
+          <div>
+            <label className="form-label">Ánh xạ kết quả Audit theo Checklist (tùy chọn)</label>
+            <select className="select" value={mapTarget} onChange={(e) => setMapTarget(e.target.value)}>
+              <option value="">-- Tự động theo dữ liệu gốc --</option>
+              {templates.map((t) => (
+                <option key={`T${t.id}`} value={`TEMPLATE:${t.id}`}>
+                  Template: {t.name}
+                </option>
+              ))}
+              {customs.map((c) => (
+                <option key={`C${c.id}`} value={`CUSTOM:${c.id}`}>
+                  Custom: {c.code} — {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <form onSubmit={handleImportNessus} className="card flex-col gap-3">
+            <h3>1. Import nhiều file .nessus</h3>
+            <FileDropzone
+              label="Kéo-thả hoặc chọn các file .nessus"
               accept=".nessus,.xml"
-              onChange={(e) => setNessusFile(e.target.files?.[0] || null)}
+              multiple
+              files={nessusFiles}
+              onChange={setNessusFiles}
             />
-            <button className="btn btn-primary btn-sm" disabled={!nessusFile}>
-              Nạp .nessus
+            <button className="btn btn-primary btn-sm" disabled={importing || nessusFiles.length === 0}>
+              Nạp {nessusFiles.length} file .nessus
             </button>
           </form>
 
-          <form onSubmit={handleImportMaster} className="card flex-col gap-2">
-            <strong>2. Import gói Master-Script (SHA-256 verified)</strong>
-            <label className="text-muted">result.json *</label>
-            <input
-              className="input"
-              type="file"
-              accept=".json"
-              onChange={(e) => setResultFile(e.target.files?.[0] || null)}
+          <form onSubmit={handleImportMaster} className="card flex-col gap-3">
+            <h3>2. Import gói Master-Script (.zip hoặc result.json + evidence_raw.txt)</h3>
+            <FileDropzone
+              label="Kéo-thả .zip hoặc đồng thời result.json + evidence_raw.txt"
+              accept=".zip,.json,.txt"
+              multiple
+              files={masterFiles}
+              onChange={setMasterFiles}
             />
-            <label className="text-muted">evidence_raw.txt *</label>
-            <input
-              className="input"
-              type="file"
-              accept=".txt"
-              onChange={(e) => setEvidenceFile(e.target.files?.[0] || null)}
-            />
-            <button className="btn btn-primary btn-sm" disabled={!resultFile || !evidenceFile}>
+            <button className="btn btn-primary btn-sm" disabled={importing || masterFiles.length === 0}>
               Nạp gói Master-Script
             </button>
           </form>

@@ -1,32 +1,20 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import {
-  Document,
-  Packer,
-  Paragraph,
-  TextRun,
-  Table,
-  TableRow,
-  TableCell,
-  HeadingLevel,
-  WidthType,
-  ShadingType,
-  ImageRun,
-  AlignmentType,
-} from 'docx';
 import ExcelJS from 'exceljs';
 import unzipper from 'unzipper';
 import { XMLParser } from 'fast-xml-parser';
 import { query, withTransaction, createHttpError } from '../models/db.js';
 import { listProjectAuditResults } from './auditReviewService.js';
 
+const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STORAGE_ROOT = process.env.STORAGE_ROOT || '/app/storage';
-
-// Minimal 120x36 transparent-blue PNG fallback for DOCX ImageRun alongside crisp SVG
-const PNG_FALLBACK_B64 =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const SAMPLE_DOCX_PATH = path.join(__dirname, '..', 'assets', 'SAMPLE.docx');
+const PY_GENERATOR_PATH = path.join(__dirname, '..', 'scripts', 'generate_ncs_report.py');
 
 export const DEFAULT_DOCX_COLUMNS = [
   { key: 'host', label: 'Thiết bị', enabled: true },
@@ -36,16 +24,6 @@ export const DEFAULT_DOCX_COLUMNS = [
   { key: 'actual_value', label: 'Giá trị thực tế', enabled: true },
   { key: 'note', label: 'Ghi chú / Nhận xét', enabled: true },
 ];
-
-const STATUS_LABELS = {
-  PASSED: 'Đạt',
-  FAILED: 'Không đạt',
-  CAUTION: 'Cảnh báo',
-  WARNING: 'Cần kiểm tra thủ công',
-  ERROR: 'Lỗi thực thi',
-  'N/A': 'Không áp dụng',
-  UNASSESSED: 'Chưa đánh giá',
-};
 
 const REVERSE_STATUS_MAP = {
   passed: 'PASSED',
@@ -66,241 +44,98 @@ const REVERSE_STATUS_MAP = {
   'chưa đánh giá': 'UNASSESSED',
 };
 
-function makeCell(text, { bold = false, fill = null, color = '0F172A' } = {}) {
-  return new TableCell({
-    shading: fill ? { type: ShadingType.CLEAR, color: 'auto', fill } : undefined,
-    children: [
-      new Paragraph({
-        children: [
-          new TextRun({
-            text: String(text ?? ''),
-            bold,
-            size: 20,
-            color,
-            font: 'Times New Roman',
-          }),
-        ],
-      }),
-    ],
-  });
-}
+async function buildReportPayload(projectId, columnConfig = []) {
+  const [pRes, hostsRes, vaGroupsRes, auditData] = await Promise.all([
+    query(
+      `SELECT p.*, u.full_name AS auditor_name
+       FROM projects p LEFT JOIN users u ON u.id = p.created_by
+       WHERE p.id = $1`,
+      [projectId]
+    ),
+    query('SELECT * FROM project_hosts WHERE project_id = $1 ORDER BY id', [projectId]),
+    query(
+      `SELECT g.*,
+              (SELECT string_agg(DISTINCT cve_val, ', ')
+               FROM project_va_findings f, jsonb_array_elements_text(f.cves) AS cve_val
+               WHERE f.group_id = g.id) AS cves,
+              (SELECT string_agg(DISTINCT h.ip, ', ')
+               FROM project_va_findings f JOIN project_hosts h ON h.id = f.host_id
+               WHERE f.group_id = g.id) AS hosts_summary
+       FROM project_va_groups g
+       WHERE g.project_id = $1
+       ORDER BY g.max_severity DESC, g.max_cvss DESC`,
+      [projectId]
+    ),
+    listProjectAuditResults(projectId),
+  ]);
 
-async function getLogoData() {
-  const customSvgPath = path.join(STORAGE_ROOT, 'logos', 'logo_light.svg');
-  const defaultSvgPath = path.join(__dirname, '..', 'assets', 'NCS_Logo_NEN_TRANG.svg');
-  let svgBuf;
-  try {
-    svgBuf = await fs.readFile(customSvgPath);
-  } catch {
-    svgBuf = await fs.readFile(defaultSvgPath);
-  }
+  if (pRes.rows.length === 0) throw createHttpError(404, 'Project not found', 'NOT_FOUND');
+  const cols =
+    Array.isArray(columnConfig) && columnConfig.length > 0
+      ? columnConfig
+      : DEFAULT_DOCX_COLUMNS;
+
   return {
-    svgBuf,
-    pngFallback: Buffer.from(PNG_FALLBACK_B64, 'base64'),
+    project: pRes.rows[0],
+    hosts: hostsRes.rows,
+    va_groups: vaGroupsRes.rows,
+    audit_results: auditData.results,
+    audit_summary: auditData.summary,
+    columns: cols,
   };
 }
 
 export async function generateDocxReport(projectId, columnConfig, userId) {
-  const [pRes, hostsRes, vaGroupsRes, auditData] = await Promise.all([
-    query('SELECT * FROM projects WHERE id = $1', [projectId]),
-    query('SELECT * FROM project_hosts WHERE project_id = $1 ORDER BY id', [projectId]),
-    query('SELECT * FROM project_va_groups WHERE project_id = $1 ORDER BY max_severity DESC, max_cvss DESC', [
-      projectId,
-    ]),
-    listProjectAuditResults(projectId),
-  ]);
-  if (pRes.rows.length === 0) throw createHttpError(404, 'Project not found', 'NOT_FOUND');
-  const project = pRes.rows[0];
-  const cols =
-    Array.isArray(columnConfig) && columnConfig.length > 0
-      ? columnConfig.filter((c) => c.enabled !== false)
-      : DEFAULT_DOCX_COLUMNS;
-
-  const { svgBuf, pngFallback } = await getLogoData();
-  const summary = auditData.summary;
-
-  const children = [
-    new Paragraph({
-      alignment: AlignmentType.LEFT,
-      children: [
-        new ImageRun({
-          type: 'svg',
-          data: svgBuf,
-          fallback: { type: 'png', data: pngFallback },
-          transformation: { width: 150, height: 42 },
-        }),
-      ],
-    }),
-    new Paragraph({
-      heading: HeadingLevel.TITLE,
-      children: [
-        new TextRun({
-          text: `BÁO CÁO ĐÁNH GIÁ AN TOÀN THÔNG TIN — ${project.name}`,
-          bold: true,
-          font: 'Times New Roman',
-        }),
-      ],
-    }),
-    new Paragraph({
-      children: [
-        new TextRun({
-          text: `Mã dự án: ${project.code} | Khách hàng: ${project.customer_name} | Số thiết bị: ${hostsRes.rows.length}`,
-          font: 'Times New Roman',
-          size: 22,
-        }),
-      ],
-    }),
-    new Paragraph({
-      heading: HeadingLevel.HEADING_1,
-      children: [new TextRun({ text: '1. Tóm tắt hiện trạng & Kết luận', bold: true, font: 'Times New Roman' })],
-    }),
-    new Paragraph({
-      children: [
-        new TextRun({
-          text:
-            project.executive_summary_vi ||
-            `Hệ thống đạt tỉ lệ tuân thủ ${summary.pass_rate}% (${summary.counts.PASSED}/${summary.denominator} tiêu chí áp dụng).`,
-          font: 'Times New Roman',
-          size: 22,
-        }),
-      ],
-    }),
-    new Paragraph({
-      heading: HeadingLevel.HEADING_1,
-      children: [new TextRun({ text: '2. Tổng hợp nhóm lỗ hổng VA', bold: true, font: 'Times New Roman' })],
-    }),
-  ];
-
-  // VA Groups Table
-  const vaHeader = new TableRow({
-    children: [
-      makeCell('Sản phẩm', { bold: true, fill: '1B365D', color: 'FFFFFF' }),
-      makeCell('Hành động', { bold: true, fill: '1B365D', color: 'FFFFFF' }),
-      makeCell('Tiêu đề nhóm', { bold: true, fill: '1B365D', color: 'FFFFFF' }),
-      makeCell('C / H / M / L', { bold: true, fill: '1B365D', color: 'FFFFFF' }),
-      makeCell('CVSS Max', { bold: true, fill: '1B365D', color: 'FFFFFF' }),
-    ],
-  });
-  const vaRows = vaGroupsRes.rows.map(
-    (g) =>
-      new TableRow({
-        children: [
-          makeCell(g.product),
-          makeCell(g.action_type),
-          makeCell(g.title_vi),
-          makeCell(`${g.count_crit}/${g.count_high}/${g.count_med}/${g.count_low}`),
-          makeCell(g.max_cvss),
-        ],
-      })
-  );
-  children.push(
-    new Table({
-      width: { size: 100, type: WidthType.PERCENTAGE },
-      rows: [vaHeader, ...vaRows],
-    })
-  );
-
-  // Audit Results Table with dynamic column configuration
-  children.push(
-    new Paragraph({
-      heading: HeadingLevel.HEADING_1,
-      children: [
-        new TextRun({
-          text: `3. Kết quả đánh giá cấu hình Audit (Tỉ lệ Đạt: ${summary.pass_rate}%)`,
-          bold: true,
-          font: 'Times New Roman',
-        }),
-      ],
-    })
-  );
-
-  const auditHeader = new TableRow({
-    children: cols.map((c) => makeCell(c.label, { bold: true, fill: '1B365D', color: 'FFFFFF' })),
-  });
-  const auditRows = auditData.results.map((r) => {
-    const valByKey = {
-      host: r.ip || r.hostname || '',
-      stt: r.stt || '',
-      title: r.title || '',
-      status: `${r.status} (${STATUS_LABELS[r.status] || r.status})`,
-      actual_value: r.actual_value || '',
-      note: r.note || '',
-      title_vi: r.actual_summary_vi || r.title || '',
-      auto_status: r.auto_status || '',
-    };
-    return new TableRow({
-      children: cols.map((c) => makeCell(valByKey[c.key] ?? c.defaultValue ?? '')),
-    });
-  });
-
-  children.push(
-    new Table({
-      width: { size: 100, type: WidthType.PERCENTAGE },
-      rows: [auditHeader, ...auditRows],
-    })
-  );
-
-  const doc = new Document({ sections: [{ children }] });
-  const buffer = await Packer.toBuffer(doc);
-
+  const payload = await buildReportPayload(projectId, columnConfig);
   const rawDir = path.join(STORAGE_ROOT, 'projects', String(projectId), 'raw');
   await fs.mkdir(rawDir, { recursive: true });
-  const fileName = `NCS_Report_${project.code}_${Date.now()}.docx`;
+  const fileName = `NCS_Report_${payload.project.code}_${Date.now()}.docx`;
   const relPath = path.posix.join('projects', String(projectId), 'raw', fileName);
-  await fs.writeFile(path.join(STORAGE_ROOT, relPath), buffer);
+  const absOut = path.join(STORAGE_ROOT, relPath);
 
+  const tmpJson = path.join(os.tmpdir(), `ncs_rep_${projectId}_${Date.now()}.json`);
+  try {
+    await fs.writeFile(tmpJson, JSON.stringify(payload), 'utf8');
+    await execFileAsync('python3', [PY_GENERATOR_PATH, 'docx', tmpJson, absOut, SAMPLE_DOCX_PATH], {
+      timeout: 60000,
+    });
+  } finally {
+    await fs.rm(tmpJson, { force: true }).catch(() => {});
+  }
+
+  const buffer = await fs.readFile(absOut);
   const repRes = await query(
     `INSERT INTO project_reports (project_id, report_type, file_path, column_config_json, created_by)
      VALUES ($1, 'DOCX', $2, $3::jsonb, $4) RETURNING *`,
-    [projectId, relPath, JSON.stringify(cols), userId]
+    [projectId, relPath, JSON.stringify(payload.columns), userId]
   );
-
   return { report: repRes.rows[0], file_name: fileName, buffer };
 }
 
-export async function generateXlsxReport(projectId, userId) {
-  const [pRes, vaGroupsRes, auditData] = await Promise.all([
-    query('SELECT * FROM projects WHERE id = $1', [projectId]),
-    query('SELECT * FROM project_va_groups WHERE project_id = $1 ORDER BY max_severity DESC', [projectId]),
-    listProjectAuditResults(projectId),
-  ]);
-  if (pRes.rows.length === 0) throw createHttpError(404, 'Project not found', 'NOT_FOUND');
-  const project = pRes.rows[0];
-
-  const wb = new ExcelJS.Workbook();
-  const sOverview = wb.addWorksheet('Tong_Quan');
-  sOverview.addRow(['Mã dự án', project.code]);
-  sOverview.addRow(['Tên dự án', project.name]);
-  sOverview.addRow(['Khách hàng', project.customer_name]);
-  sOverview.addRow(['Tỉ lệ Đạt Audit (%)', auditData.summary.pass_rate]);
-  sOverview.addRow(['Tổng tiêu chí', auditData.summary.total]);
-  sOverview.addRow(['Không áp dụng (N/A)', auditData.summary.counts['N/A'] || 0]);
-
-  const sVa = wb.addWorksheet('Nhom_VA');
-  sVa.addRow(['Sản phẩm', 'Hành động', 'Tiêu đề', 'Crit', 'High', 'Med', 'Low', 'CVSS Max']);
-  for (const g of vaGroupsRes.rows) {
-    sVa.addRow([g.product, g.action_type, g.title_vi, g.count_crit, g.count_high, g.count_med, g.count_low, g.max_cvss]);
-  }
-
-  const sAudit = wb.addWorksheet('Chi_Tiet_Audit');
-  sAudit.addRow(['Host', 'STT', 'Tiêu đề', 'Trạng thái', 'Giá trị thực tế', 'Ghi chú']);
-  for (const r of auditData.results) {
-    sAudit.addRow([r.ip || r.hostname, r.stt, r.title, r.status, r.actual_value || '', r.note || '']);
-  }
-
-  const buffer = Buffer.from(await wb.xlsx.writeBuffer());
+export async function generateXlsxReport(projectId, userId, columnConfig = []) {
+  const payload = await buildReportPayload(projectId, columnConfig);
   const rawDir = path.join(STORAGE_ROOT, 'projects', String(projectId), 'raw');
   await fs.mkdir(rawDir, { recursive: true });
-  const fileName = `NCS_Report_${project.code}_${Date.now()}.xlsx`;
+  const fileName = `NCS_Report_${payload.project.code}_${Date.now()}.xlsx`;
   const relPath = path.posix.join('projects', String(projectId), 'raw', fileName);
-  await fs.writeFile(path.join(STORAGE_ROOT, relPath), buffer);
+  const absOut = path.join(STORAGE_ROOT, relPath);
 
+  const tmpJson = path.join(os.tmpdir(), `ncs_xlsx_${projectId}_${Date.now()}.json`);
+  try {
+    await fs.writeFile(tmpJson, JSON.stringify(payload), 'utf8');
+    await execFileAsync('python3', [PY_GENERATOR_PATH, 'xlsx', tmpJson, absOut], {
+      timeout: 60000,
+    });
+  } finally {
+    await fs.rm(tmpJson, { force: true }).catch(() => {});
+  }
+
+  const buffer = await fs.readFile(absOut);
   const repRes = await query(
-    `INSERT INTO project_reports (project_id, report_type, file_path, created_by)
-     VALUES ($1, 'XLSX', $2, $3) RETURNING *`,
-    [projectId, relPath, userId]
+    `INSERT INTO project_reports (project_id, report_type, file_path, column_config_json, created_by)
+     VALUES ($1, 'XLSX', $2, $3::jsonb, $4) RETURNING *`,
+    [projectId, relPath, JSON.stringify(payload.columns), userId]
   );
-
   return { report: repRes.rows[0], file_name: fileName, buffer };
 }
 
@@ -322,7 +157,10 @@ function collectXmlText(node) {
   if (typeof node === 'object') {
     if (node['w:t'] !== undefined) return collectXmlText(node['w:t']);
     if (node['#text'] !== undefined) return String(node['#text']);
-    return Object.values(node).map(collectXmlText).join('');
+    return Object.entries(node)
+      .filter(([k]) => !k.startsWith('@_') && k !== 'w:tcPr' && k !== 'w:rPr' && k !== 'w:pPr')
+      .map(([, v]) => collectXmlText(v))
+      .join('');
   }
   return '';
 }
@@ -406,7 +244,6 @@ export async function reverseSyncReport(projectId, file, userId) {
       );
       if (matchRes.rows.length > 0) {
         const cur = matchRes.rows[0];
-        // Preserve existing manual note if uploaded cell is empty
         const finalNote = u.note && u.note.length > 0 ? u.note : cur.note;
         if (cur.status !== u.status || finalNote !== cur.note) {
           await client.query(

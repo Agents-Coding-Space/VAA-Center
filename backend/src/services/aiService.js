@@ -1,6 +1,6 @@
 import { query, createHttpError } from '../models/db.js';
 import { maskPayloadForProject, unmaskPayloadForProject, runLeakCheck } from './maskService.js';
-import { resolveAiConfigForUser } from './settingsService.js';
+import { resolveAiConfigForUser, getEnvAiConfig } from './settingsService.js';
 import { registerJobHandler, enqueueJob } from '../workers/jobQueue.js';
 
 async function getPromptTemplate(key) {
@@ -9,9 +9,37 @@ async function getPromptTemplate(key) {
   return prompts[key] || '';
 }
 
+function normalizeOpenAiUrl(rawUrl) {
+  const u = String(rawUrl || '').trim().replace(/\/+$/, '');
+  if (!u) return 'https://api.openai.com/v1/chat/completions';
+  if (u.endsWith('/chat/completions')) return u;
+  if (u.endsWith('/v1')) return `${u}/chat/completions`;
+  return u;
+}
+
+export function parseJsonSafely(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return null;
+  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : raw;
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    const objMatch = candidate.match(/\{[\s\S]*\}/);
+    if (objMatch) {
+      try {
+        return JSON.parse(objMatch[0]);
+      } catch {
+        // ignore
+      }
+    }
+    return null;
+  }
+}
+
 async function callAiProvider(config, systemPrompt, userPrompt) {
   const { provider, endpoint_url, model_name, api_key } = config;
-  const prov = String(provider || 'openai').toLowerCase();
+  const prov = String(provider || 'openai_compatible').toLowerCase();
 
   if (prov === 'gemini') {
     const baseUrl =
@@ -20,6 +48,7 @@ async function callAiProvider(config, systemPrompt, userPrompt) {
     const url = baseUrl.includes('key=') ? baseUrl : `${baseUrl}?key=${encodeURIComponent(api_key)}`;
     const res = await fetch(url, {
       method: 'POST',
+      signal: AbortSignal.timeout(35000),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
@@ -52,41 +81,94 @@ async function callAiProvider(config, systemPrompt, userPrompt) {
     return json.content?.[0]?.text || '';
   }
 
-  // OpenAI & Custom OpenAI-compatible internal endpoint
-  const url = endpoint_url || 'https://api.openai.com/v1/chat/completions';
+  // openai_compatible, openai, custom
+  const url = normalizeOpenAiUrl(endpoint_url);
   const headers = { 'Content-Type': 'application/json' };
   if (api_key) headers.Authorization = `Bearer ${api_key}`;
 
-  const res = await fetch(url, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      model: model_name || 'gpt-4o-mini',
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt },
-      ],
-      temperature: 0.2,
-    }),
-  });
-  if (!res.ok) throw new Error(`AI Endpoint HTTP ${res.status}: ${await res.text()}`);
-  const json = await res.json();
-  return json.choices?.[0]?.message?.content || '';
+  let lastErr;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        signal: AbortSignal.timeout(30000),
+        headers,
+        body: JSON.stringify({
+          model: model_name || 'gpt-4o-mini',
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+          temperature: 0.2,
+        }),
+      });
+      if (!res.ok) {
+        const errTxt = await res.text();
+        if (attempt === 0 && (res.status === 429 || res.status >= 500)) {
+          await new Promise((r) => setTimeout(r, 1500));
+          continue;
+        }
+        throw new Error(`AI Endpoint HTTP ${res.status}: ${errTxt}`);
+      }
+      const json = await res.json();
+      return json.choices?.[0]?.message?.content || '';
+    } catch (err) {
+      lastErr = err;
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 1500));
+        continue;
+      }
+    }
+  }
+  throw lastErr;
 }
 
-/**
- * Mandatory secure AI gateway:
- * 1) Auto Mask payload using project_mask_maps
- * 2) Leak Check (aborts if leak_count > 0)
- * 3) Call AI Provider
- * 4) Auto Unmask AI response
- */
-export async function executeMaskedAiCall({ projectId, userId, promptKey, payloadObj, providerPref = 'shared' }) {
+export async function testAiConnection(userId, override = {}) {
+  const baseCfg = await resolveAiConfigForUser(userId, override.provider_pref || 'shared');
+  const envCfg = getEnvAiConfig();
+  const useEnvOverride = override.use_env === true;
+  const cfg = useEnvOverride
+    ? { source: 'env', ...envCfg }
+    : {
+        source: baseCfg.source,
+        provider: override.provider || baseCfg.provider,
+        endpoint_url: override.endpoint_url || baseCfg.endpoint_url,
+        model_name: override.model_name || baseCfg.model_name,
+        api_key: override.api_key || baseCfg.api_key,
+      };
+
+  const t0 = Date.now();
+  try {
+    if (!cfg.endpoint_url || !cfg.model_name) {
+      throw new Error('Missing AI endpoint_url or model_name');
+    }
+    const reply = await callAiProvider(cfg, 'You are a connectivity test.', 'Reply strictly with: OK');
+    return {
+      ok: true,
+      source: cfg.source,
+      provider: cfg.provider,
+      model: cfg.model_name,
+      latency_ms: Date.now() - t0,
+      reply_preview: String(reply).slice(0, 120),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      source: cfg.source,
+      provider: cfg.provider,
+      model: cfg.model_name,
+      latency_ms: Date.now() - t0,
+      error: err.message || 'Connection failed',
+    };
+  }
+}
+
+export async function executeMaskedAiCall({ projectId, userId, promptKey, systemOverride = '', payloadObj, providerPref = 'shared' }) {
   const aiCfg = await resolveAiConfigForUser(userId, providerPref);
-  const sysPrompt = await getPromptTemplate(promptKey);
+  const sysPrompt = systemOverride || (await getPromptTemplate(promptKey));
 
   const maskedPayload = projectId ? await maskPayloadForProject(projectId, payloadObj) : payloadObj;
-  const serialized = JSON.stringify(maskedPayload);
+  const serialized = typeof maskedPayload === 'string' ? maskedPayload : JSON.stringify(maskedPayload);
 
   if (projectId) {
     const leak = await runLeakCheck(projectId, serialized);
@@ -168,11 +250,131 @@ export async function buildAggregatedExecSummaryPayload(projectId) {
   };
 }
 
+export async function runTranslateVaJob({ projectId, userId, groupIds = [], force = false, providerPref = 'shared' }, setProgress = async () => {}) {
+  const gRes = await query(
+    `SELECT * FROM project_va_groups WHERE project_id = $1 ${
+      Array.isArray(groupIds) && groupIds.length > 0 ? 'AND id = ANY($2::int[])' : ''
+    } ORDER BY id`,
+    Array.isArray(groupIds) && groupIds.length > 0 ? [projectId, groupIds] : [projectId]
+  );
+  const groups = gRes.rows;
+  let updated = 0;
+  let skipped = 0;
+
+  const basePrompt = await getPromptTemplate('translate_va');
+  const structuredPrompt = `${basePrompt}\nBAT BUOC tra ve JSON hop le (khong them van ban ngoai JSON) voi dung 4 khoa: {"title_vi": "...", "description_vi": "...", "impact_vi": "...", "solution_vi": "..."}.`;
+
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i];
+    const alreadyTranslated =
+      g.is_verified || (g.impact_vi && g.impact_vi.trim().length > 0 && g.description_vi && g.description_vi.trim().length > 0 && /[\u00C0-\u1EF9]/.test(g.description_vi));
+    if (!force && alreadyTranslated) {
+      skipped++;
+      await setProgress(((i + 1) / Math.max(1, groups.length)) * 100);
+      continue;
+    }
+
+    const out = await executeMaskedAiCall({
+      projectId,
+      userId,
+      promptKey: 'translate_va',
+      systemOverride: structuredPrompt,
+      payloadObj: {
+        product: g.product,
+        action_type: g.action_type,
+        title: g.title_vi,
+        description: g.description_vi,
+        solution: g.solution_vi,
+      },
+      providerPref,
+    });
+
+    const parsed = parseJsonSafely(out.unmasked_response);
+    const titleVi = parsed?.title_vi || g.title_vi;
+    const descVi = parsed?.description_vi || out.unmasked_response;
+    const impactVi = parsed?.impact_vi || g.impact_vi || '';
+    const solVi = parsed?.solution_vi || g.solution_vi || '';
+
+    await query(
+      `UPDATE project_va_groups
+       SET title_vi = $1, description_vi = $2, impact_vi = $3, solution_vi = $4,
+           updated_by = $5, updated_at = NOW(), version = version + 1
+       WHERE id = $6`,
+      [titleVi, descVi, impactVi, solVi, userId, g.id]
+    );
+    updated++;
+    await setProgress(((i + 1) / Math.max(1, groups.length)) * 100);
+  }
+  return { translated_groups: updated, skipped_groups: skipped, total: groups.length };
+}
+
+export async function runTranslateAuditJob({ projectId, userId, resultIds = [], force = false, providerPref = 'shared' }, setProgress = async () => {}) {
+  const res = await query(
+    `SELECT ar.id, ar.stt, ar.title, ar.status, ar.actual_value, ar.actual_summary_vi
+     FROM project_audit_results ar
+     JOIN project_audit_runs r ON r.id = ar.run_id
+     WHERE r.project_id = $1 ${
+       Array.isArray(resultIds) && resultIds.length > 0 ? 'AND ar.id = ANY($2::int[])' : ''
+     }
+     ORDER BY ar.id`,
+    Array.isArray(resultIds) && resultIds.length > 0 ? [projectId, resultIds] : [projectId]
+  );
+
+  const targets = res.rows.filter(
+    (r) => force || !r.actual_summary_vi || r.actual_summary_vi.trim().length === 0
+  );
+  const skipped = res.rows.length - targets.length;
+  let updated = 0;
+
+  const batchSize = 5;
+  for (let i = 0; i < targets.length; i += batchSize) {
+    const batch = targets.slice(i, i + batchSize);
+    const out = await executeMaskedAiCall({
+      projectId,
+      userId,
+      promptKey: 'translate_audit',
+      systemOverride:
+        (await getPromptTemplate('translate_audit')) +
+        '\nTra ve JSON array theo dung thu tu, moi phan tu: {"id": <number>, "summary_vi": "..."}.',
+      payloadObj: batch.map((b) => ({
+        id: b.id,
+        stt: b.stt,
+        title: b.title,
+        status: b.status,
+        actual_value: b.actual_value,
+      })),
+      providerPref,
+    });
+
+    const parsed = parseJsonSafely(out.unmasked_response);
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (!item?.id || !item?.summary_vi) continue;
+        await query(
+          `UPDATE project_audit_results SET actual_summary_vi = $1, updated_by = $2, updated_at = NOW() WHERE id = $3`,
+          [String(item.summary_vi), userId, Number(item.id)]
+        );
+        updated++;
+      }
+    } else {
+      // Single fallback when model returned plain text
+      for (const b of batch) {
+        await query(
+          `UPDATE project_audit_results SET actual_summary_vi = $1, updated_by = $2, updated_at = NOW() WHERE id = $3`,
+          [out.unmasked_response, userId, b.id]
+        );
+        updated++;
+      }
+    }
+    await setProgress((Math.min(targets.length, i + batchSize) / Math.max(1, targets.length)) * 100);
+  }
+  return { translated_results: updated, skipped_results: skipped, total: res.rows.length };
+}
+
 export function registerAiJobHandlers() {
   registerJobHandler('AI_EXEC_SUMMARY', async (job, setProgress) => {
     const { projectId, userId, providerPref } = job.payload_json;
     await setProgress(20);
-    // Strictly aggregated stats only — zero raw logs, zero evidence_raw.txt, zero .nessus
     const statsPayload = await buildAggregatedExecSummaryPayload(projectId);
     await setProgress(50);
     const aiOut = await executeMaskedAiCall({
@@ -193,71 +395,89 @@ export function registerAiJobHandlers() {
   });
 
   registerJobHandler('AI_TRANSLATE_VA', async (job, setProgress) => {
-    const { projectId, userId, groupIds, providerPref } = job.payload_json;
-    const gRes = await query(
-      `SELECT * FROM project_va_groups WHERE project_id = $1 ${
-        Array.isArray(groupIds) && groupIds.length > 0 ? 'AND id = ANY($2::int[])' : ''
-      }`,
-      Array.isArray(groupIds) && groupIds.length > 0 ? [projectId, groupIds] : [projectId]
-    );
-    const groups = gRes.rows;
-    let updated = 0;
-    for (let i = 0; i < groups.length; i++) {
-      const g = groups[i];
-      const out = await executeMaskedAiCall({
-        projectId,
-        userId,
-        promptKey: 'translate_va',
-        payloadObj: {
-          product: g.product,
-          action_type: g.action_type,
-          title: g.title_vi,
-          description: g.description_vi,
-          solution: g.solution_vi,
-        },
-        providerPref,
-      });
-      await query(
-        `UPDATE project_va_groups
-         SET description_vi = $1, updated_by = $2, updated_at = NOW(), version = version + 1
-         WHERE id = $3`,
-        [out.unmasked_response, userId, g.id]
-      );
-      updated++;
-      await setProgress(((i + 1) / Math.max(1, groups.length)) * 100);
-    }
-    return { translated_groups: updated };
+    return runTranslateVaJob(job.payload_json, setProgress);
   });
 
   registerJobHandler('AI_TRANSLATE_AUDIT', async (job, setProgress) => {
-    const { projectId, userId, resultIds, providerPref } = job.payload_json;
-    const res = await query(
-      `SELECT ar.id, ar.stt, ar.title, ar.actual_value
-       FROM project_audit_results ar
-       JOIN project_audit_runs r ON r.id = ar.run_id
-       WHERE r.project_id = $1 ${
-         Array.isArray(resultIds) && resultIds.length > 0 ? 'AND ar.id = ANY($2::int[])' : 'LIMIT 20'
-       }`,
-      Array.isArray(resultIds) && resultIds.length > 0 ? [projectId, resultIds] : [projectId]
+    return runTranslateAuditJob(job.payload_json, setProgress);
+  });
+
+  registerJobHandler('AI_TRANSLATE_TEMPLATE', async (job, setProgress) => {
+    const { templateId, userId, force = false, providerPref = 'shared' } = job.payload_json;
+    const tcRes = await query(
+      `SELECT tc.*, tr.id AS tr_id
+       FROM template_testcases tc
+       LEFT JOIN testcase_translations tr ON tr.testcase_id = tc.id AND tr.lang = 'vi'
+       WHERE tc.template_id = $1 ORDER BY tc.sort_order`,
+      [templateId]
     );
-    let count = 0;
-    for (let i = 0; i < res.rows.length; i++) {
-      const row = res.rows[i];
+    const rows = tcRes.rows.filter((r) => force || !r.tr_id);
+    let translated = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const tc = rows[i];
+      const out = await executeMaskedAiCall({
+        projectId: null,
+        userId,
+        promptKey: 'translate_audit',
+        systemOverride:
+          'Dich testcase CIS sang tieng Viet. Tra ve JSON: {"title_vi":"...","description_vi":"...","rationale_vi":"...","impact_vi":"...","solution_vi":"..."}.',
+        payloadObj: {
+          stt: tc.stt,
+          title: tc.title,
+          description: tc.description,
+          rationale: tc.rationale,
+          impact: tc.impact,
+          solution: tc.solution,
+        },
+        providerPref,
+      });
+      const parsed = parseJsonSafely(out.unmasked_response);
+      await query(
+        `INSERT INTO testcase_translations (testcase_id, lang, title_vi, description_vi, rationale_vi, impact_vi, solution_vi, is_ai_generated, updated_by)
+         VALUES ($1,'vi',$2,$3,$4,$5,$6,TRUE,$7)
+         ON CONFLICT (testcase_id, lang) DO UPDATE SET
+           title_vi = EXCLUDED.title_vi, description_vi = EXCLUDED.description_vi,
+           rationale_vi = EXCLUDED.rationale_vi, impact_vi = EXCLUDED.impact_vi,
+           solution_vi = EXCLUDED.solution_vi, is_ai_generated = TRUE, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+        [
+          tc.id,
+          parsed?.title_vi || out.unmasked_response,
+          parsed?.description_vi || '',
+          parsed?.rationale_vi || '',
+          parsed?.impact_vi || '',
+          parsed?.solution_vi || '',
+          userId,
+        ]
+      );
+      translated++;
+      await setProgress(((i + 1) / Math.max(1, rows.length)) * 100);
+    }
+    return { translated_testcases: translated };
+  });
+
+  registerJobHandler('AI_SUGGEST_VA_GROUP', async (job, setProgress) => {
+    const { projectId, userId, providerPref = 'shared' } = job.payload_json;
+    const gRes = await query(
+      `SELECT * FROM project_va_groups WHERE project_id = $1 AND (product = 'Khác' OR action_type = 'Specific')`,
+      [projectId]
+    );
+    const suggestions = [];
+    for (let i = 0; i < gRes.rows.length; i++) {
+      const g = gRes.rows[i];
       const out = await executeMaskedAiCall({
         projectId,
         userId,
-        promptKey: 'translate_audit',
-        payloadObj: { stt: row.stt, title: row.title, actual_value: row.actual_value },
+        promptKey: 'suggest_va_group',
+        systemOverride:
+          'Phan loai nhom VA va tra ve JSON: {"product":"...","action_type":"Patch|Config|Specific","title_vi":"..."}.',
+        payloadObj: { product: g.product, action_type: g.action_type, title: g.title_vi, desc: g.description_vi },
         providerPref,
       });
-      await query(
-        `UPDATE project_audit_results SET actual_summary_vi = $1, updated_by = $2, updated_at = NOW() WHERE id = $3`,
-        [out.unmasked_response, userId, row.id]
-      );
-      count++;
-      await setProgress(((i + 1) / Math.max(1, res.rows.length)) * 100);
+      const parsed = parseJsonSafely(out.unmasked_response);
+      suggestions.push({ group_id: g.id, ...(parsed || { title_vi: out.unmasked_response }) });
+      await setProgress(((i + 1) / Math.max(1, gRes.rows.length)) * 100);
     }
-    return { translated_results: count };
+    return { suggestions };
   });
 }
 

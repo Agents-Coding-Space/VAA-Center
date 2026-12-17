@@ -6,23 +6,54 @@ import { DEFAULT_PROMPTS } from '../models/seed.js';
 
 const STORAGE_ROOT = process.env.STORAGE_ROOT || '/app/storage';
 
+export function getEnvAiConfig() {
+  const provider = process.env.AI_PROVIDER || (process.env.OPENAI_API_KEY ? 'openai_compatible' : 'openai_compatible');
+  const endpoint_url = process.env.AI_BASE_URL || process.env.OPENAI_BASE_URL || '';
+  const api_key = process.env.AI_API_KEY || process.env.OPENAI_API_KEY || '';
+  const model_name = process.env.AI_MODEL || process.env.OPENAI_MODEL || '';
+  return {
+    provider,
+    endpoint_url,
+    api_key,
+    model_name,
+    available: Boolean(endpoint_url && api_key && model_name),
+  };
+}
+
 export async function getAllSettings() {
   const res = await query('SELECT key, value_json, updated_at FROM system_settings');
   const out = {};
+  const envAi = getEnvAiConfig();
+
   for (const row of res.rows) {
     if (row.key === 'ai_shared_config') {
       const cfg = { ...row.value_json };
-      const hasKey = Boolean(cfg.encrypted_api_key);
-      let preview = '';
-      if (hasKey) {
+      const dbHasKey = Boolean(cfg.encrypted_api_key);
+      const useEnv = cfg.use_env === true || (!dbHasKey && envAi.available);
+      let dbPreview = '';
+      if (dbHasKey) {
         try {
-          preview = maskSecretValue(decryptJson(cfg.encrypted_api_key, false));
+          dbPreview = maskSecretValue(decryptJson(cfg.encrypted_api_key, false));
         } catch {
-          preview = '****';
+          dbPreview = '****';
         }
       }
       delete cfg.encrypted_api_key;
-      out[row.key] = { ...cfg, has_api_key: hasKey, api_key_preview: preview };
+      out[row.key] = {
+        ...cfg,
+        use_env: useEnv,
+        source: useEnv && envAi.available ? 'env' : dbHasKey ? 'db' : 'unconfigured',
+        provider: useEnv && envAi.available ? envAi.provider : cfg.provider || envAi.provider,
+        endpoint_url: useEnv && envAi.available ? envAi.endpoint_url : cfg.endpoint_url || envAi.endpoint_url,
+        model_name: useEnv && envAi.available ? envAi.model_name : cfg.model_name || envAi.model_name,
+        has_api_key: useEnv ? envAi.available : dbHasKey,
+        api_key_preview: useEnv && envAi.available ? maskSecretValue(envAi.api_key) : dbPreview,
+        env_available: envAi.available,
+        env_provider: envAi.provider,
+        env_base_url: envAi.endpoint_url,
+        env_model: envAi.model_name,
+        env_key_preview: envAi.api_key ? maskSecretValue(envAi.api_key) : '',
+      };
     } else {
       out[row.key] = row.value_json;
     }
@@ -36,13 +67,15 @@ export async function updateSystemSetting(key, value, userId) {
     const existing = await query(`SELECT value_json FROM system_settings WHERE key = 'ai_shared_config'`);
     const prev = existing.rows[0]?.value_json || {};
     const nextCfg = {
-      provider: value.provider || prev.provider || 'openai',
+      provider: value.provider || prev.provider || 'openai_compatible',
       endpoint_url: value.endpoint_url ?? prev.endpoint_url ?? '',
       model_name: value.model_name ?? prev.model_name ?? '',
+      use_env: value.use_env !== undefined ? Boolean(value.use_env) : Boolean(prev.use_env),
       encrypted_api_key: prev.encrypted_api_key || '',
     };
     if (value.api_key !== undefined && value.api_key !== '') {
       nextCfg.encrypted_api_key = encryptJson(String(value.api_key));
+      if (value.use_env === undefined) nextCfg.use_env = false;
     }
     nextCfg.has_api_key = Boolean(nextCfg.encrypted_api_key);
     toStore = nextCfg;
@@ -105,6 +138,7 @@ export async function resolveAiConfigForUser(userId, preferredProvider = 'shared
     );
     if (sec.rows.length > 0) {
       return {
+        source: 'user_secret',
         provider: sec.rows[0].provider,
         endpoint_url: sec.rows[0].endpoint_url,
         model_name: sec.rows[0].model_name,
@@ -112,13 +146,28 @@ export async function resolveAiConfigForUser(userId, preferredProvider = 'shared
       };
     }
   }
+
+  const envAi = getEnvAiConfig();
   const sharedRes = await query(`SELECT value_json FROM system_settings WHERE key = 'ai_shared_config'`);
   const cfg = sharedRes.rows[0]?.value_json || {};
+  const dbKey = cfg.encrypted_api_key ? decryptJson(cfg.encrypted_api_key, false) : '';
+
+  if (cfg.use_env === true || (!dbKey && envAi.available)) {
+    return {
+      source: 'env',
+      provider: envAi.provider,
+      endpoint_url: envAi.endpoint_url,
+      model_name: envAi.model_name,
+      api_key: envAi.api_key,
+    };
+  }
+
   return {
-    provider: cfg.provider || 'openai',
-    endpoint_url: cfg.endpoint_url || 'https://api.openai.com/v1/chat/completions',
-    model_name: cfg.model_name || 'gpt-4o-mini',
-    api_key: cfg.encrypted_api_key ? decryptJson(cfg.encrypted_api_key, false) : '',
+    source: dbKey ? 'db' : 'env',
+    provider: cfg.provider || envAi.provider || 'openai_compatible',
+    endpoint_url: cfg.endpoint_url || envAi.endpoint_url || 'https://api.openai.com/v1/chat/completions',
+    model_name: cfg.model_name || envAi.model_name || 'gpt-4o-mini',
+    api_key: dbKey || envAi.api_key || '',
   };
 }
 

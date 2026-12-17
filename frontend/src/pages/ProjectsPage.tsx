@@ -1,15 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiRequest } from '../services/api';
+import { useToast } from '../components/ToastContext';
 import { SideDrawer } from '../components/SideDrawer';
 import { IconPlus, IconFolder } from '../components/SvgIcons';
 
 export const ProjectsPage: React.FC = () => {
   const navigate = useNavigate();
+  const { notify } = useToast();
   const [projects, setProjects] = useState<any[]>([]);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ code: '', name: '', customer_name: '', visibility: 'TEAM' });
-  const [err, setErr] = useState('');
 
   const load = () => {
     apiRequest<{ projects: any[] }>('/api/projects')
@@ -23,7 +24,6 @@ export const ProjectsPage: React.FC = () => {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErr('');
     try {
       const res = await apiRequest<{ project: any }>('/api/projects', {
         method: 'POST',
@@ -31,9 +31,10 @@ export const ProjectsPage: React.FC = () => {
       });
       setOpen(false);
       setForm({ code: '', name: '', customer_name: '', visibility: 'TEAM' });
+      notify('Đã tạo dự án mới.', 'success');
       navigate(`/projects/${res.project.id}`);
     } catch (e: any) {
-      setErr(e.message);
+      notify(e.message, 'error');
     }
   };
 
@@ -41,9 +42,9 @@ export const ProjectsPage: React.FC = () => {
     <div className="flex-col gap-4">
       <div className="flex items-center justify-between">
         <div>
-          <h2 style={{ margin: 0, fontSize: 18 }}>Dự án Đánh giá ATTT (VA &amp; Audit)</h2>
-          <p className="text-muted" style={{ margin: '2px 0 0' }}>
-            Quản lý thiết bị, rà soát Audit trực tiếp, gom nhóm VA Zero-Miss &amp; xuất báo cáo
+          <h2>Dự án Đánh giá ATTT (VA &amp; Audit)</h2>
+          <p className="page-desc">
+            Quản lý thiết bị, rà soát Audit trực tiếp, gom nhóm VA Zero-Miss &amp; xuất báo cáo chuẩn NCS
           </p>
         </div>
         <button className="btn btn-primary" onClick={() => setOpen(true)}>
@@ -88,7 +89,7 @@ export const ProjectsPage: React.FC = () => {
             ))}
             {projects.length === 0 && (
               <tr>
-                <td colSpan={7} className="text-muted">
+                <td colSpan={7} className="text-muted" style={{ textAlign: 'center', padding: 30 }}>
                   Chưa có dự án nào. Nhấn "Tạo Dự án mới" để bắt đầu.
                 </td>
               </tr>
@@ -98,12 +99,11 @@ export const ProjectsPage: React.FC = () => {
       </div>
 
       <SideDrawer open={open} title="Tạo Dự án mới" onClose={() => setOpen(false)}>
-        <form onSubmit={handleCreate} className="flex-col gap-3">
-          {err && <div className="badge badge-danger">{err}</div>}
+        <form onSubmit={handleCreate} className="flex-col gap-4">
           <div>
-            <label className="text-muted">Mã dự án *</label>
+            <label className="form-label">Mã dự án *</label>
             <input
-              className="input mt-2"
+              className="input"
               required
               value={form.code}
               onChange={(e) => setForm({ ...form, code: e.target.value })}
@@ -111,27 +111,27 @@ export const ProjectsPage: React.FC = () => {
             />
           </div>
           <div>
-            <label className="text-muted">Tên dự án *</label>
+            <label className="form-label">Tên dự án *</label>
             <input
-              className="input mt-2"
+              className="input"
               required
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
             />
           </div>
           <div>
-            <label className="text-muted">Khách hàng *</label>
+            <label className="form-label">Khách hàng *</label>
             <input
-              className="input mt-2"
+              className="input"
               required
               value={form.customer_name}
               onChange={(e) => setForm({ ...form, customer_name: e.target.value })}
             />
           </div>
           <div>
-            <label className="text-muted">Phạm vi</label>
+            <label className="form-label">Phạm vi</label>
             <select
-              className="select mt-2"
+              className="select"
               value={form.visibility}
               onChange={(e) => setForm({ ...form, visibility: e.target.value })}
             >
@@ -139,7 +139,7 @@ export const ProjectsPage: React.FC = () => {
               <option value="RESTRICTED">RESTRICTED</option>
             </select>
           </div>
-          <button className="btn btn-primary mt-2">Tạo Dự án</button>
+          <button className="btn btn-primary">Tạo Dự án</button>
         </form>
       </SideDrawer>
     </div>

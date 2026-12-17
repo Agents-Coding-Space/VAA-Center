@@ -19,6 +19,7 @@ router.post(
   upload.fields([
     { name: 'result_json', maxCount: 1 },
     { name: 'evidence_raw', maxCount: 1 },
+    { name: 'archive_zip', maxCount: 1 },
   ]),
   projCtrl.importMasterScript
 );

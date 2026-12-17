@@ -279,3 +279,155 @@ export async function generateBundle(customChecklistId, user) {
     abs_path: path.join(STORAGE_ROOT, relBundlePath),
   };
 }
+
+async function renumberCustomTestcases(client, customChecklistId) {
+  const rem = await client.query(
+    `SELECT id FROM custom_testcases WHERE custom_checklist_id = $1 ORDER BY sort_order, id`,
+    [customChecklistId]
+  );
+  let idx = 1;
+  for (const row of rem.rows) {
+    await client.query(`UPDATE custom_testcases SET stt = $1, sort_order = $2 WHERE id = $3`, [
+      String(idx),
+      idx,
+      row.id,
+    ]);
+    idx++;
+  }
+}
+
+export async function addItemsToCustomChecklist(customChecklistId, { template_testcase_ids = [], manual_item = null }, user) {
+  const detail = await getCustomChecklistDetail(customChecklistId, user);
+  if (detail.checklist.visibility === 'PRIVATE' && detail.checklist.owner_id !== user.id && user.role !== 'ADMIN') {
+    throw createHttpError(403, 'Forbidden', 'FORBIDDEN');
+  }
+
+  return withTransaction(async (client) => {
+    let catId = detail.categories[0]?.id;
+    if (!catId) {
+      const cIns = await client.query(
+        `INSERT INTO custom_categories (custom_checklist_id, stt, name, sort_order) VALUES ($1, '1', 'General Controls', 1) RETURNING id`,
+        [customChecklistId]
+      );
+      catId = cIns.rows[0].id;
+    }
+
+    let nextOrder = detail.testcases.length + 1;
+
+    if (Array.isArray(template_testcase_ids) && template_testcase_ids.length > 0) {
+      const tcsRes = await client.query(
+        `SELECT * FROM template_testcases WHERE id = ANY($1::int[]) ORDER BY sort_order, id`,
+        [template_testcase_ids]
+      );
+      for (const tc of tcsRes.rows) {
+        await client.query(
+          `INSERT INTO custom_testcases
+           (custom_checklist_id, custom_category_id, stt, code, title, description, rationale, impact, solution,
+            is_manual, mapped_template_stts, script_path, sort_order, version, updated_by)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13,1,$14)`,
+          [
+            customChecklistId,
+            catId,
+            String(nextOrder),
+            `${detail.checklist.code}-${nextOrder}`,
+            tc.title,
+            tc.description,
+            tc.rationale,
+            tc.impact,
+            tc.solution,
+            tc.is_manual,
+            JSON.stringify([tc.stt]),
+            tc.script_path,
+            nextOrder,
+            user.id,
+          ]
+        );
+        nextOrder++;
+      }
+    }
+
+    if (manual_item && manual_item.title) {
+      await client.query(
+        `INSERT INTO custom_testcases
+         (custom_checklist_id, custom_category_id, stt, code, title, description, rationale, impact, solution,
+          is_manual, mapped_template_stts, script_path, sort_order, version, updated_by)
+         VALUES ($1,$2,$3,$4,$5,$6,'','',$7,$8,$9::jsonb,NULL,$10,1,$11)`,
+        [
+          customChecklistId,
+          catId,
+          String(nextOrder),
+          `${detail.checklist.code}-${nextOrder}`,
+          manual_item.title,
+          manual_item.description || '',
+          manual_item.solution || '',
+          Boolean(manual_item.is_manual ?? true),
+          JSON.stringify(manual_item.mapped_template_stts || []),
+          nextOrder,
+          user.id,
+        ]
+      );
+    }
+
+    await renumberCustomTestcases(client, customChecklistId);
+    await client.query(
+      `UPDATE custom_checklists SET version = version + 1, updated_by = $1, updated_at = NOW() WHERE id = $2`,
+      [user.id, customChecklistId]
+    );
+    return getCustomChecklistDetail(customChecklistId, user);
+  });
+}
+
+export async function updateCustomTestcaseItem(customChecklistId, tcId, payload, user) {
+  const detail = await getCustomChecklistDetail(customChecklistId, user);
+  const target = detail.testcases.find((t) => t.id === Number(tcId));
+  if (!target) throw createHttpError(404, 'Custom testcase not found', 'NOT_FOUND');
+
+  let scriptPath = target.script_path;
+  if (typeof payload.script_content === 'string') {
+    const isWin = /win/i.test(detail.checklist.os_type || 'Windows');
+    const ext = isWin ? 'ps1' : 'sh';
+    const dirSlug = slugify(detail.checklist.code || detail.checklist.name);
+    const dirAbs = path.join(STORAGE_ROOT, 'scripts', `custom_${dirSlug}`);
+    await fs.mkdir(dirAbs, { recursive: true });
+    const fileName = `item_${target.id}.${ext}`;
+    scriptPath = path.posix.join('scripts', `custom_${dirSlug}`, fileName);
+    await fs.writeFile(path.join(STORAGE_ROOT, scriptPath), payload.script_content, { encoding: 'utf8', mode: 0o755 });
+  }
+
+  await query(
+    `UPDATE custom_testcases
+     SET title = $1, description = $2, rationale = $3, impact = $4, solution = $5,
+         is_manual = $6, script_path = $7, updated_by = $8, updated_at = NOW(), version = version + 1
+     WHERE id = $9 AND custom_checklist_id = $10`,
+    [
+      payload.title ?? target.title,
+      payload.description ?? target.description,
+      payload.rationale ?? target.rationale,
+      payload.impact ?? target.impact,
+      payload.solution ?? target.solution,
+      payload.is_manual !== undefined ? Boolean(payload.is_manual) : target.is_manual,
+      scriptPath,
+      user.id,
+      tcId,
+      customChecklistId,
+    ]
+  );
+
+  return getCustomChecklistDetail(customChecklistId, user);
+}
+
+export async function deleteCustomTestcaseItem(customChecklistId, tcId, user) {
+  await getCustomChecklistDetail(customChecklistId, user);
+  return withTransaction(async (client) => {
+    await client.query(`DELETE FROM custom_testcases WHERE id = $1 AND custom_checklist_id = $2`, [
+      tcId,
+      customChecklistId,
+    ]);
+    await renumberCustomTestcases(client, customChecklistId);
+    await client.query(
+      `UPDATE custom_checklists SET version = version + 1, updated_by = $1, updated_at = NOW() WHERE id = $2`,
+      [user.id, customChecklistId]
+    );
+    return getCustomChecklistDetail(customChecklistId, user);
+  });
+}

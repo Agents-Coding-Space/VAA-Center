@@ -14,6 +14,38 @@ router.get('/va-cache', async (_req, res, next) => {
   }
 });
 
+router.patch('/va-cache/:id', async (req, res, next) => {
+  try {
+    const { product, action_type, title_vi, description_vi, impact_vi, solution_vi } = req.body;
+    const r = await query(
+      `UPDATE knowledge_va_cache
+       SET product = COALESCE($1, product),
+           action_type = COALESCE($2, action_type),
+           title_vi = COALESCE($3, title_vi),
+           description_vi = COALESCE($4, description_vi),
+           impact_vi = COALESCE($5, impact_vi),
+           solution_vi = COALESCE($6, solution_vi),
+           approved_by = $7,
+           updated_at = NOW()
+       WHERE id = $8 RETURNING *`,
+      [product, action_type, title_vi, description_vi, impact_vi, solution_vi, req.user.id, req.params.id]
+    );
+    if (r.rows.length === 0) return next(createHttpError(404, 'VA cache item not found', 'NOT_FOUND'));
+    res.json({ item: r.rows[0] });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/va-cache/:id', async (req, res, next) => {
+  try {
+    await query('DELETE FROM knowledge_va_cache WHERE id = $1', [req.params.id]);
+    res.json({ deleted: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/cis-cache', async (_req, res, next) => {
   try {
     const r = await query('SELECT * FROM knowledge_cis_map_cache ORDER BY updated_at DESC');
@@ -34,6 +66,35 @@ router.post('/cis-cache', async (req, res, next) => {
       [source_key, target_cis_id, target_title, req.user.id]
     );
     res.status(201).json({ item: r.rows[0] });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/cis-cache/:id', async (req, res, next) => {
+  try {
+    const { source_key, target_cis_id, target_title } = req.body;
+    const r = await query(
+      `UPDATE knowledge_cis_map_cache
+       SET source_key = COALESCE($1, source_key),
+           target_cis_id = COALESCE($2, target_cis_id),
+           target_title = COALESCE($3, target_title),
+           approved_by = $4,
+           updated_at = NOW()
+       WHERE id = $5 RETURNING *`,
+      [source_key, target_cis_id, target_title, req.user.id, req.params.id]
+    );
+    if (r.rows.length === 0) return next(createHttpError(404, 'CIS cache item not found', 'NOT_FOUND'));
+    res.json({ item: r.rows[0] });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/cis-cache/:id', async (req, res, next) => {
+  try {
+    await query('DELETE FROM knowledge_cis_map_cache WHERE id = $1', [req.params.id]);
+    res.json({ deleted: true });
   } catch (err) {
     next(err);
   }

@@ -15,8 +15,24 @@ function escapePs(str) {
   return String(str || '').replace(/'/g, "''").replace(/\r?\n/g, ' ');
 }
 
-function escapeSh(str) {
-  return String(str || '').replace(/'/g, "'\"'\"'").replace(/\r?\n/g, ' ');
+function escapeShSingle(str) {
+  return String(str || '').replace(/'/g, "'\"'\"'");
+}
+
+function parseNumericConstraint(expectedRaw) {
+  const s = String(expectedRaw || '').trim();
+  const rangeMatch = s.match(/\[(\d+|MIN)\s*\.\.\s*(\d+|MAX)\]/i);
+  if (rangeMatch) {
+    return {
+      min: rangeMatch[1].toUpperCase() === 'MIN' ? null : Number(rangeMatch[1]),
+      max: rangeMatch[2].toUpperCase() === 'MAX' ? null : Number(rangeMatch[2]),
+    };
+  }
+  const numMatch = s.match(/^(\d+)$/);
+  if (numMatch) {
+    return { exact: Number(numMatch[1]) };
+  }
+  return null;
 }
 
 export function renderPowerShellSubScript(tc) {
@@ -24,7 +40,8 @@ export function renderPowerShellSubScript(tc) {
   const title = escapePs(tc.title);
   const checkType = String(tc.check_type || 'GENERIC').toUpperCase();
   const extra = tc.extra_fields || {};
-  const expected = escapePs(tc.expected_value || '');
+  const expected = escapePs(tc.expected_value || extra.expect || '');
+  const expectRegex = escapePs(extra.expect || tc.expected_value || '');
   const isManual = Boolean(tc.is_manual);
 
   let checkLogic = '';
@@ -63,23 +80,61 @@ export function renderPowerShellSubScript(tc) {
     }`;
   } else if (checkType === 'PASSWORD_POLICY' || checkType === 'LOCKOUT_POLICY') {
     const policyKey = escapePs(tc.policy_key || extra.password_policy || extra.lockout_policy || '');
+    const constraint = parseNumericConstraint(tc.expected_value);
+    const minCond = constraint?.min !== undefined && constraint?.min !== null ? `$numVal -ge ${constraint.min}` : '$true';
+    const maxCond = constraint?.max !== undefined && constraint?.max !== null ? `$numVal -le ${constraint.max}` : '$true';
+    const exactCond = constraint?.exact !== undefined ? `$numVal -eq ${constraint.exact}` : null;
+    const evalExpr = exactCond ? exactCond : `(${minCond}) -and (${maxCond})`;
+
     checkLogic = `
     $tmpCfg = Join-Path $env:TEMP ("ncs_secpol_" + [guid]::NewGuid().ToString() + ".cfg")
     secedit /export /cfg $tmpCfg /quiet | Out-Null
     $secContent = Get-Content -Path $tmpCfg -ErrorAction SilentlyContinue
     Remove-Item -Path $tmpCfg -Force -ErrorAction SilentlyContinue
+    $netOut = net accounts 2>&1 | Out-String
     $policyKey = '${policyKey}'
-    $actualValue = ($secContent | Select-String -Pattern ($policyKey -replace '_','')) -join '; '
-    if (-not $actualValue) { $actualValue = ($secContent | Select-String -Pattern 'Password|Lockout') -join '; ' }
-    $rawOutput = "Secedit policy [$policyKey]: $actualValue (Expected: ${expected})"
-    $status = if ($actualValue) { "CAUTION" } else { "WARNING" }`;
-  } else if (extra.cmd || extra.powershell_args) {
-    const cmdText = escapePs(extra.cmd || extra.powershell_args);
+    $matchedLine = ($secContent | Select-String -Pattern ($policyKey -replace '_','')) | Select-Object -First 1 -ExpandProperty Line
+    if (-not $matchedLine) {
+        $matchedLine = ($secContent | Select-String -Pattern 'PasswordHistorySize|MaximumPasswordAge|MinimumPasswordLength|LockoutBadCount|LockoutDuration') | Select-Object -First 1 -ExpandProperty Line
+    }
+    $rawOutput = "Secedit: $matchedLine\`nNetAccounts:\`n$netOut"
+    $numVal = $null
+    if ($matchedLine -match '=\s*(\d+)') {
+        $numVal = [int]$Matches[1]
+    } elseif ($netOut -match ':\s*(\d+)') {
+        $numVal = [int]$Matches[1]
+    }
+    if ($null -eq $numVal) {
+        $actualValue = "Unreadable policy value"
+        $status = "CAUTION"
+    } else {
+        $actualValue = [string]$numVal
+        if (${evalExpr}) {
+            $status = "PASSED"
+        } else {
+            $status = "FAILED"
+        }
+    }`;
+  } else if (checkType === 'CMD_EXEC' || extra.cmd || extra.powershell_args) {
+    const cmdText = escapePs(extra.cmd || extra.powershell_args || tc.command_or_condition);
     checkLogic = `
-    $cmdOut = Invoke-Expression '${cmdText}' 2>&1 | Out-String
+    $cmdString = '${cmdText}'
+    $cmdOut = Invoke-Expression $cmdString 2>&1 | Out-String
+    $exitCode = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }
     $actualValue = $cmdOut.Trim()
-    $rawOutput = $actualValue
-    $status = if ($LASTEXITCODE -eq 0 -or $?) { "PASSED" } else { "FAILED" }`;
+    $rawOutput = "Command: $cmdString\`nExitCode: $exitCode\`nOutput:\`n$actualValue"
+    $expectedPattern = '${expectRegex}'
+    if ($expectedPattern -ne '') {
+        if ($actualValue -match $expectedPattern) {
+            $status = "PASSED"
+        } else {
+            $status = "FAILED"
+        }
+    } elseif ($exitCode -eq 0 -and $actualValue -ne '') {
+        $status = "PASSED"
+    } else {
+        $status = "FAILED"
+    }`;
   } else {
     checkLogic = `
     $status = "CAUTION"
@@ -142,10 +197,11 @@ $resultObj | ConvertTo-Json -Depth 4 -Compress
 
 export function renderBashSubScript(tc) {
   const stt = tc.stt || '0';
-  const title = escapeSh(tc.title);
+  const title = escapeShSingle(tc.title);
   const checkType = String(tc.check_type || 'GENERIC').toUpperCase();
   const extra = tc.extra_fields || {};
-  const expected = escapeSh(tc.expected_value || '');
+  const expected = escapeShSingle(tc.expected_value || extra.expect || '');
+  const expectPattern = escapeShSingle(extra.expect || tc.expected_value || '');
   const isManual = Boolean(tc.is_manual);
 
   let cmdBlock = '';
@@ -154,22 +210,51 @@ export function renderBashSubScript(tc) {
   STATUS="WARNING"
   ACTUAL_VALUE="Manual verification required"
   RAW_OUTPUT="Manual check [${stt}]: ${title}. Expected: ${expected}"`;
-  } else if (extra.cmd) {
+  } else if (checkType === 'PASSWORD_POLICY' || checkType === 'LOCKOUT_POLICY') {
+    const constraint = parseNumericConstraint(tc.expected_value);
+    const minVal = constraint?.min ?? '';
+    const maxVal = constraint?.max ?? '';
+    const exactVal = constraint?.exact ?? '';
     cmdBlock = `
-  RAW_OUTPUT="$(${extra.cmd} 2>&1)" || EXIT_CODE=$?
+  RAW_OUTPUT="$(grep -E 'PASS_MAX_DAYS|PASS_MIN_DAYS|PASS_MIN_LEN|PASS_WARN_AGE' /etc/login.defs 2>/dev/null || true)"
+  NUM_VAL="$(printf '%s\n' "$RAW_OUTPUT" | grep -Eo '[0-9]+' | head -n 1 || true)"
+  if [ -z "$NUM_VAL" ]; then
+    STATUS="CAUTION"
+    ACTUAL_VALUE="Unreadable policy value"
+  else
+    ACTUAL_VALUE="$NUM_VAL"
+    PASS_CHECK=1
+    if [ -n "${exactVal}" ] && [ "$NUM_VAL" -ne "${exactVal}" ]; then PASS_CHECK=0; fi
+    if [ -n "${minVal}" ] && [ "$NUM_VAL" -lt "${minVal}" ]; then PASS_CHECK=0; fi
+    if [ -n "${maxVal}" ] && [ "$NUM_VAL" -gt "${maxVal}" ]; then PASS_CHECK=0; fi
+    if [ "$PASS_CHECK" -eq 1 ]; then STATUS="PASSED"; else STATUS="FAILED"; fi
+  fi`;
+  } else if (checkType === 'CMD_EXEC' || extra.cmd) {
+    const rawCmd = String(extra.cmd || tc.command_or_condition || 'true');
+    cmdBlock = `
+  CMD_B64='${Buffer.from(rawCmd, 'utf8').toString('base64')}'
+  CMD_STR="$(printf '%s' "$CMD_B64" | base64 -d)"
+  RAW_OUTPUT="$(bash -c "$CMD_STR" 2>&1)" || EXIT_CODE=$?
   ACTUAL_VALUE="$RAW_OUTPUT"
-  if [ "$EXIT_CODE" -eq 0 ]; then
+  EXPECT_PAT='${expectPattern}'
+  if [ -n "$EXPECT_PAT" ]; then
+    if printf '%s' "$RAW_OUTPUT" | grep -Eq "$EXPECT_PAT"; then
+      STATUS="PASSED"
+    else
+      STATUS="FAILED"
+    fi
+  elif [ "$EXIT_CODE" -eq 0 ] && [ -n "$RAW_OUTPUT" ]; then
     STATUS="PASSED"
   else
     STATUS="FAILED"
   fi`;
   } else if (extra.file || extra.file_name) {
-    const filePath = escapeSh(extra.file || extra.file_name);
+    const filePath = escapeShSingle(extra.file || extra.file_name);
     cmdBlock = `
   if [ -e '${filePath}' ]; then
     RAW_OUTPUT="$(ls -ld '${filePath}' 2>&1)"
     ACTUAL_VALUE="$RAW_OUTPUT"
-    STATUS="CAUTION"
+    STATUS="PASSED"
   else
     RAW_OUTPUT="File not found: ${filePath}"
     ACTUAL_VALUE="<MISSING>"

@@ -117,8 +117,12 @@ async function run() {
   execFileSync('powershell', ['-NoProfile', '-Command', `Expand-Archive -Path '${d2Zip}' -DestinationPath '${d2Out}' -Force`]);
   const doc2XmlPath = path.join(d2Out, 'word', 'document.xml');
   let doc2Xml = await fs.readFile(doc2XmlPath, 'utf8');
-  assert.ok(doc2Xml.includes('Mã CIS') && !doc2Xml.includes('Thiết bị'), 'DOCX 2 matches column config 2');
-  doc2Xml = doc2Xml.replace('FAILED (Không đạt)', 'N/A (Không áp dụng)');
+  const appIdx = doc2Xml.indexOf('PHỤ LỤC CHI TIẾT KẾT QUẢ KIỂM TRA AUDIT');
+  assert.ok(appIdx !== -1, 'Appendix heading present');
+  const appendixSlice = doc2Xml.slice(appIdx);
+  assert.ok(appendixSlice.includes('Mã CIS') && !appendixSlice.includes('Thiết bị'), 'DOCX 2 matches column config 2');
+  assert.ok(appendixSlice.includes('FAILED (Không đạt)'), 'Appendix contains FAILED (Không đạt) before edit');
+  doc2Xml = doc2Xml.slice(0, appIdx) + appendixSlice.replace('FAILED (Không đạt)', 'N/A (Không áp dụng)');
   await fs.writeFile(doc2XmlPath, doc2Xml, 'utf8');
 
   const editedDocxPath = path.join(tmpDir, 'edited.docx');
@@ -137,7 +141,7 @@ async function run() {
   });
   const syncBody = await syncRes.json();
   assert.equal(syncRes.status, 200, `Reverse sync failed: ${JSON.stringify(syncBody)}`);
-  assert.ok(syncBody.updated_rows >= 1, 'Reverse sync updated row from edited DOCX');
+  assert.ok(syncBody.updated_rows >= 1, `Reverse sync updated row from edited DOCX: ${JSON.stringify(syncBody)}`);
   assert.ok(
     syncBody.summary.pass_rate > auditBefore.body.summary.pass_rate,
     `Pass rate recalculated accurately after N/A (${auditBefore.body.summary.pass_rate}% -> ${syncBody.summary.pass_rate}%)`
