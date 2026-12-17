@@ -9,6 +9,7 @@ import unzipper from 'unzipper';
 import { XMLParser } from 'fast-xml-parser';
 import { query, withTransaction, createHttpError } from '../models/db.js';
 import { listProjectAuditResults } from './auditReviewService.js';
+import { MASTER_INFO_FIELDS, reconcileMasterAssets } from './masterService.js';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -45,39 +46,61 @@ const REVERSE_STATUS_MAP = {
 };
 
 async function buildReportPayload(projectId, columnConfig = []) {
-  const [pRes, hostsRes, vaGroupsRes, auditData] = await Promise.all([
-    query(
-      `SELECT p.*, u.full_name AS auditor_name
-       FROM projects p LEFT JOIN users u ON u.id = p.created_by
-       WHERE p.id = $1`,
-      [projectId]
-    ),
-    query('SELECT * FROM project_hosts WHERE project_id = $1 ORDER BY id', [projectId]),
-    query(
-      `SELECT g.*,
-              (SELECT string_agg(DISTINCT cve_val, ', ')
-               FROM project_va_findings f, jsonb_array_elements_text(f.cves) AS cve_val
-               WHERE f.group_id = g.id) AS cves,
-              (SELECT string_agg(DISTINCT h.ip, ', ')
-               FROM project_va_findings f JOIN project_hosts h ON h.id = f.host_id
-               WHERE f.group_id = g.id) AS hosts_summary
-       FROM project_va_groups g
-       WHERE g.project_id = $1
-       ORDER BY g.max_severity DESC, g.max_cvss DESC`,
-      [projectId]
-    ),
-    listProjectAuditResults(projectId),
-  ]);
+  const [pRes, hostsRes, vaGroupsRes, vaFindingsRes, masterAssetsRes, auditData, reconciliation] =
+    await Promise.all([
+      query(
+        `SELECT p.*, u.full_name AS auditor_name
+         FROM projects p LEFT JOIN users u ON u.id = p.created_by
+         WHERE p.id = $1`,
+        [projectId]
+      ),
+      query('SELECT * FROM project_hosts WHERE project_id = $1 ORDER BY id', [projectId]),
+      query(
+        `SELECT g.*,
+                (SELECT string_agg(DISTINCT cve_val, ', ')
+                 FROM project_va_findings f, jsonb_array_elements_text(f.cves) AS cve_val
+                 WHERE f.group_id = g.id) AS cves,
+                (SELECT string_agg(DISTINCT h.ip, ', ')
+                 FROM project_va_findings f JOIN project_hosts h ON h.id = f.host_id
+                 WHERE f.group_id = g.id) AS hosts_summary
+         FROM project_va_groups g
+         WHERE g.project_id = $1
+         ORDER BY g.max_severity DESC, g.max_cvss DESC`,
+        [projectId]
+      ),
+      query(
+        `SELECT f.*, h.hostname, h.ip, h.asset_id, g.title_vi AS group_title_vi
+         FROM project_va_findings f
+         JOIN project_hosts h ON h.id = f.host_id
+         LEFT JOIN project_va_groups g ON g.id = f.group_id
+         WHERE f.project_id = $1
+         ORDER BY f.severity DESC, f.cvss3_base DESC NULLS LAST, f.id`,
+        [projectId]
+      ),
+      query(`SELECT * FROM project_master_assets WHERE project_id = $1 ORDER BY stt, id`, [projectId]),
+      listProjectAuditResults(projectId),
+      reconcileMasterAssets(projectId),
+    ]);
 
   if (pRes.rows.length === 0) throw createHttpError(404, 'Project not found', 'NOT_FOUND');
+  const project = pRes.rows[0];
+  const masterInfo = { ...(project.master_info_json || {}) };
+  if (!masterInfo.customer && project.customer_name) masterInfo.customer = project.customer_name;
+  if (!masterInfo.system && project.name) masterInfo.system = project.name;
+
   const cols =
     Array.isArray(columnConfig) && columnConfig.length > 0
       ? columnConfig
       : DEFAULT_DOCX_COLUMNS;
 
   return {
-    project: pRes.rows[0],
+    project,
+    master_info: masterInfo,
+    master_info_fields: MASTER_INFO_FIELDS,
+    master_assets: masterAssetsRes.rows,
+    reconciliation,
     hosts: hostsRes.rows,
+    va_findings: vaFindingsRes.rows,
     va_groups: vaGroupsRes.rows,
     audit_results: auditData.results,
     audit_summary: auditData.summary,
@@ -209,13 +232,29 @@ export async function reverseSyncReport(projectId, file, userId) {
   } else if (ext === '.xlsx') {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(file.buffer);
-    const ws = wb.getWorksheet('Chi_Tiet_Audit') || wb.worksheets[wb.worksheets.length - 1];
+    const ws =
+      wb.getWorksheet('Audit') ||
+      wb.getWorksheet('Chi_Tiet_Audit') ||
+      wb.worksheets[wb.worksheets.length - 1];
+    let hostCol = 1;
+    let sttCol = 2;
+    let statusCol = 4;
+    let noteCol = 6;
     ws.eachRow((row, rowNumber) => {
-      if (rowNumber === 1) return;
-      const host = String(row.getCell(1).value || '').trim();
-      const stt = String(row.getCell(2).value || '').trim();
-      const status = normalizeStatusFromCell(String(row.getCell(4).value || ''));
-      const note = String(row.getCell(6).value || '').trim();
+      if (rowNumber === 1) {
+        row.eachCell((cell, colNumber) => {
+          const h = String(cell.value || '').trim().toLowerCase();
+          if (h.includes('host') || h.includes('thiết bị')) hostCol = colNumber;
+          else if (h === 'stt' || h.includes('cis')) sttCol = colNumber;
+          else if (h.includes('trạng thái') || h === 'status') statusCol = colNumber;
+          else if (h.includes('ghi chú') || h === 'note') noteCol = colNumber;
+        });
+        return;
+      }
+      const host = String(row.getCell(hostCol).value || '').trim();
+      const stt = String(row.getCell(sttCol).value || '').trim();
+      const status = normalizeStatusFromCell(String(row.getCell(statusCol).value || ''));
+      const note = String(row.getCell(noteCol).value || '').trim();
       if (stt && status) {
         updates.push({ host, stt, status, note: note || undefined });
       }

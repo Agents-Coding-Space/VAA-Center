@@ -297,56 +297,102 @@ def _set_multi_para(para: Paragraph, text: str, highlight: bool = False):
 def generate_docx(data: dict, sample_path: Path, out_path: Path):
     doc = Document(str(sample_path))
     proj = data["project"]
+    master_info = data.get("master_info") or {}
+    master_assets = data.get("master_assets") or []
+    rec = data.get("reconciliation") or {}
     hosts = data.get("hosts", [])
     va_groups = data.get("va_groups", [])
     audit_results = data.get("audit_results", [])
     summary = data.get("audit_summary", {})
     cols = data.get("columns", [])
 
+    # Build lookup for per-host / per-asset VA stats
+    va_stats_by_ip = {}
+    va_stats_by_host = {}
+    for m in (rec.get("matched") or []):
+        h = m.get("host") or {}
+        st = m.get("va_stats") or {}
+        if h.get("ip"):
+            va_stats_by_ip[str(h["ip"]).lower()] = st
+        if h.get("hostname"):
+            va_stats_by_host[str(h["hostname"]).lower()] = st
+    for u in (rec.get("unmatched") or []):
+        h = u.get("host") or {}
+        st = u.get("va_stats") or {}
+        if h.get("ip"):
+            va_stats_by_ip[str(h["ip"]).lower()] = st
+        if h.get("hostname"):
+            va_stats_by_host[str(h["hostname"]).lower()] = st
+
     # 1. Global placeholder replacement on cover, headers, footers
-    customer = proj.get("customer_name") or need("Khách hàng")
+    customer = master_info.get("customer") or proj.get("customer_name") or need("Khách hàng")
+    system_name = master_info.get("system") or proj.get("name") or need("Hệ thống thông tin")
     token_map = {
         "[Tên Khách hàng]": customer,
         "[Tên khách hàng]": customer,
         "[Khách hàng]": customer,
+        "[Hệ thống thông tin]": system_name,
         "[Mã dự án]": proj.get("code") or need("Mã dự án"),
-        "[Tên dự án]": proj.get("name") or need("Tên dự án"),
+        "[Tên dự án]": system_name,
         "[Tóm tắt điều hành]": proj.get("executive_summary_vi") or need("Tóm tắt hiện trạng"),
     }
     replace_tokens_everywhere(doc, token_map)
 
-    # 2. Document Metadata Table (T0)
-    t0_list = find_tables(doc, "Tên tài liệu")
-    if t0_list:
-        t0 = t0_list[0]
-        meta_map = {
-            "Khách hàng / đơn vị sử dụng": proj.get("customer_name") or need("Khách hàng"),
-            "Đối tượng đánh giá": f"{len(hosts)} máy chủ trong phạm vi dự án {proj.get('code', '')}",
-            "Thời gian đánh giá thực tế": proj.get("created_at", "")[:10] or need("Thời gian đánh giá"),
-            "Nhân sự thực hiện": proj.get("auditor_name") or need("Nhân sự thực hiện"),
-            "Căn cứ thực hiện": proj.get("name") or need("Căn cứ thực hiện"),
-        }
-        for row in t0.rows:
+    # 2. Document Metadata Table (T0) & Scope Table (T1) using Master General Info
+    asset_count = len(master_assets) if master_assets else len(hosts)
+    period = (
+        f"{master_info.get('start', '')} - {master_info.get('end', '')}".strip(" -")
+        or proj.get("created_at", "")[:10]
+    )
+    meta_map = {
+        "Tên tài liệu": master_info.get("doc_name") or "",
+        "Phiên bản": master_info.get("version") or "",
+        "Ngày phát hành": master_info.get("issued") or "",
+        "Người lập": master_info.get("author") or master_info.get("staff") or proj.get("auditor_name") or "",
+        "Người soát xét": master_info.get("reviewer") or "",
+        "Người phê duyệt": master_info.get("approver") or "",
+        "Độ mật / phạm vi lưu hành": master_info.get("classification") or "",
+        "Khách hàng / đơn vị sử dụng": customer,
+        "Đơn vị sử dụng hệ thống": master_info.get("unit") or customer,
+        "Hệ thống thông tin": system_name,
+        "Hạng mục thực hiện": master_info.get("scope") or "",
+        "Đối tượng đánh giá": master_info.get("target") or f"{asset_count} máy chủ trong phạm vi dự án {proj.get('code', '')}",
+        "Thời gian đánh giá thực tế": period or need("Thời gian đánh giá"),
+        "Nhân sự thực hiện": master_info.get("staff") or proj.get("auditor_name") or need("Nhân sự thực hiện"),
+        "Đầu mối phía khách hàng": master_info.get("contact") or "",
+        "Hình thức đánh giá": master_info.get("method") or "",
+        "Benchmark áp dụng": master_info.get("benchmark") or "",
+        "Căn cứ thực hiện": master_info.get("contract_no") or proj.get("name") or need("Căn cứ thực hiện"),
+    }
+    for tbl in doc.tables:
+        for row in tbl.rows:
             if len(row.cells) >= 2:
                 k = (row.cells[0].text or "").strip()
-                if k in meta_map:
-                    val = meta_map[k]
-                    set_cell(row.cells[1], val, highlight=(MISSING_MARK in val))
+                k_low = k.lower()
+                for mk, mv in meta_map.items():
+                    if k == mk or mk.lower() == k_low:
+                        if mv:
+                            set_cell(row.cells[1], mv, highlight=(MISSING_MARK in str(mv)))
+                        break
 
-    # 3. Scope / Assets Table (Hostname | IP | Vai trò)
+    # 3. Scope / Assets Table (Hostname | IP | Vai trò) — prefer Master Assets if entered
+    scope_rows_data = master_assets if master_assets else hosts
     for t in find_tables(doc, "Hostname", "IP", "Vai trò")[:1]:
-        rows = ensure_rows(t, max(1, len(hosts)), keep=1, template_idx=1)
-        if not hosts and rows:
+        rows = ensure_rows(t, max(1, len(scope_rows_data)), keep=1, template_idx=1)
+        if not scope_rows_data and rows:
             set_cell(rows[0].cells[0], "—", align=WD_ALIGN_PARAGRAPH.CENTER)
             set_cell(rows[0].cells[1], need("Hostname"), highlight=True)
             set_cell(rows[0].cells[2], need("IP"), highlight=True)
             set_cell(rows[0].cells[3], need("Vai trò thiết bị"), highlight=True)
         else:
-            for i, (row, h) in enumerate(zip(rows, hosts), 1):
+            for i, (row, item) in enumerate(zip(rows, scope_rows_data), 1):
+                aid = item.get("asset_id") or ""
+                hname = item.get("hostname") or need("Hostname")
+                label_host = f"[{aid}] {hname}" if aid else hname
                 set_cell(row.cells[0], i, align=WD_ALIGN_PARAGRAPH.CENTER)
-                set_cell(row.cells[1], h.get("hostname") or need("Hostname"))
-                set_cell(row.cells[2], h.get("ip") or need("IP"), align=WD_ALIGN_PARAGRAPH.CENTER)
-                role = h.get("os_raw") or h.get("network_zone") or ""
+                set_cell(row.cells[1], label_host)
+                set_cell(row.cells[2], item.get("ip") or need("IP"), align=WD_ALIGN_PARAGRAPH.CENTER)
+                role = item.get("role_app") or item.get("os_version") or item.get("os_raw") or item.get("network_zone") or ""
                 set_cell(row.cells[3], role or need("Vai trò thiết bị"), highlight=(not role))
 
     # 4. Executive Summary Summary Table (Phạm vi tổng hợp)
@@ -361,7 +407,7 @@ def generate_docx(data: dict, sample_path: Path, out_path: Path):
     for t in find_tables(doc, "Phạm vi tổng hợp"):
         if len(t.rows) >= 3:
             row = t.rows[2]
-            vals = [f"Toàn bộ {len(hosts)} thiết bị/máy chủ", tot_crit, tot_high, tot_med, n_pass, n_fail]
+            vals = [f"Toàn bộ {asset_count} thiết bị/máy chủ", tot_crit, tot_high, tot_med, n_pass, n_fail]
             for c_idx, v in enumerate(vals):
                 if c_idx < len(row.cells):
                     set_cell(row.cells[c_idx], v, align=WD_ALIGN_PARAGRAPH.CENTER if c_idx else None)
@@ -373,17 +419,32 @@ def generate_docx(data: dict, sample_path: Path, out_path: Path):
             if "tóm tắt" in (p.text or "").lower() and "[" in (p.text or ""):
                 _set_multi_para(p, exec_text)
 
-    # 5. Per-Host Summary Table (Thiết bị / Máy chủ)
+    # 5. Per-Host Summary Table (Thiết bị / Máy chủ) with per-asset VA counts
+    summary_hosts = master_assets if master_assets else hosts
     for t in find_tables(doc, "Thiết bị / Máy chủ"):
         if len(t.rows) >= 3:
-            rows = ensure_rows(t, len(hosts), keep=2, template_idx=2)
-            for i, (row, h) in enumerate(zip(rows, hosts), 1):
+            rows = ensure_rows(t, len(summary_hosts), keep=2, template_idx=2)
+            for i, (row, h) in enumerate(zip(rows, summary_hosts), 1):
                 hip = h.get("ip") or ""
                 hname = h.get("hostname") or ""
-                h_audits = [a for a in audit_results if a.get("ip") == hip or a.get("hostname") == hname]
+                aid = h.get("asset_id") or ""
+                st = va_stats_by_ip.get(hip.lower()) or va_stats_by_host.get(hname.lower()) or {}
+                h_audits = [
+                    a for a in audit_results
+                    if (hip and a.get("ip") == hip) or (hname and a.get("hostname") == hname)
+                ]
                 hp = sum(1 for a in h_audits if a.get("status") == "PASSED")
                 hf = sum(1 for a in h_audits if a.get("status") in ("FAILED", "ERROR"))
-                vals = [i, f"{hname} / {hip}", tot_crit if i == 1 else 0, tot_high if i == 1 else 0, tot_med if i == 1 else 0, hp, hf]
+                host_disp = f"{aid + ' · ' if aid else ''}{hname} / {hip}".strip(" /")
+                vals = [
+                    i,
+                    host_disp,
+                    st.get("crit", 0),
+                    st.get("high", 0),
+                    st.get("med", 0),
+                    hp,
+                    hf,
+                ]
                 for c_idx, v in enumerate(vals):
                     if c_idx < len(row.cells):
                         set_cell(row.cells[c_idx], v, align=WD_ALIGN_PARAGRAPH.CENTER if c_idx != 1 else None)
@@ -571,7 +632,12 @@ def generate_docx(data: dict, sample_path: Path, out_path: Path):
 
 def generate_xlsx(data: dict, out_path: Path):
     proj = data["project"]
+    master_info = data.get("master_info") or {}
+    master_fields = data.get("master_info_fields") or []
+    master_assets = data.get("master_assets") or []
+    rec = data.get("reconciliation") or {}
     hosts = data.get("hosts", [])
+    va_findings = data.get("va_findings", [])
     va_groups = data.get("va_groups", [])
     audit_results = data.get("audit_results", [])
     summary = data.get("audit_summary", {})
@@ -592,69 +658,148 @@ def generate_xlsx(data: dict, out_path: Path):
         cell.alignment = Alignment(horizontal=align, vertical="center", wrap_text=True)
         cell.border = border
 
-    # Sheet 1: Tong_Quan
+    # 1. Sheet: Thông tin chung
     s1 = wb.active
-    s1.title = "Tong_Quan"
+    s1.title = "Thông tin chung"
     s1.append(["Hạng mục", "Giá trị"])
     for c in s1[1]:
         hdr_style(c)
-    overview_rows = [
+
+    info_rows = [
         ("Mã dự án", proj.get("code", "")),
         ("Tên dự án", proj.get("name", "")),
-        ("Khách hàng", proj.get("customer_name", "")),
-        ("Tổng số thiết bị", len(hosts)),
+    ]
+    for f in master_fields:
+        k = f.get("key")
+        lbl = f.get("label")
+        val = master_info.get(k) or ""
+        if k == "customer" and not val:
+            val = proj.get("customer_name", "")
+        info_rows.append((lbl, val))
+    info_rows.extend([
+        ("Tổng số tài sản Master", len(master_assets)),
+        ("Tổng số thiết bị đã quét", len(hosts)),
         ("Tỉ lệ Đạt Audit (%)", summary.get("pass_rate", 0)),
         ("Tổng tiêu chí Audit", summary.get("total", 0)),
-        ("Không áp dụng (N/A)", summary.get("counts", {}).get("N/A", 0)),
         ("Tóm tắt điều hành", proj.get("executive_summary_vi") or need("Tóm tắt hiện trạng")),
-    ]
-    for r_i, (k, v) in enumerate(overview_rows, 2):
+    ])
+    for r_i, (k, v) in enumerate(info_rows, 2):
         s1.append([k, v])
         body_style(s1.cell(r_i, 1))
         s1.cell(r_i, 1).font = Font(name="Times New Roman", size=10, bold=True)
         body_style(s1.cell(r_i, 2))
         if MISSING_MARK in str(v):
             s1.cell(r_i, 2).fill = PatternFill("solid", fgColor=YELLOW)
-    s1.column_dimensions["A"].width = 28
-    s1.column_dimensions["B"].width = 72
 
-    # Sheet 2: Tai_San
-    s_hosts = wb.create_sheet("Tai_San")
-    s_hosts.append(["STT", "Hostname", "IP", "MAC", "Hệ điều hành", "Ảo hóa", "Credentialed"])
-    for c in s_hosts[1]:
-        hdr_style(c)
-    for i, h in enumerate(hosts, 1):
-        s_hosts.append([i, h.get("hostname", ""), h.get("ip", ""), h.get("mac", ""), h.get("os_raw", ""), h.get("virt_platform", ""), "Có" if h.get("is_credentialed") else "Không"])
-        for col_i in range(1, 8):
-            body_style(s_hosts.cell(i + 1, col_i))
-
-    # Sheet 3: Nhom_VA
-    s2 = wb.create_sheet("Nhom_VA")
-    s2.append(["Mã", "Sản phẩm", "Hành động", "Mức độ", "Tiêu đề", "Crit", "High", "Med", "Low", "CVSS Max", "Mô tả", "Ảnh hưởng", "Khuyến nghị"])
+    # 2. Sheet: Danh mục tài sản (16 cols + Scan & VA summary)
+    s2 = wb.create_sheet("Danh mục tài sản")
+    asset_hdrs = [
+        "STT", "Asset_ID", "Hostname", "Địa chỉ IP", "Loại thiết bị", "Hệ điều hành & Phiên bản",
+        "Vai trò / Ứng dụng", "Địa chỉ MAC", "Môi trường", "Mức độ quan trọng",
+        "Vật lý / Ảo hóa", "Vùng mạng / VLAN", "Owner", "Loại đánh giá",
+        "Tiêu chuẩn", "Ghi chú", "Trạng thái Scan", "VA Crit", "VA High", "VA Med", "VA Low", "Ưu tiên"
+    ]
+    s2.append(asset_hdrs)
     for c in s2[1]:
         hdr_style(c)
-    for i, g in enumerate(va_groups, 1):
-        lvl = SEV_INT.get(int(g.get("max_severity") or 0), "Thông tin")
+
+    matched_map = {}
+    for m in (rec.get("matched") or []):
+        if m.get("master", {}).get("id"):
+            matched_map[m["master"]["id"]] = ("Matched", m.get("va_stats") or {}, m.get("priority") or "P4")
+    for m in (rec.get("missing") or []):
+        if m.get("master", {}).get("id"):
+            matched_map[m["master"]["id"]] = ("Missing", m.get("va_stats") or {}, "P4")
+
+    rows_to_write = master_assets if master_assets else [
+        {
+            "stt": i + 1,
+            "asset_id": h.get("asset_id") or f"SRV-{i + 1:03d}",
+            "hostname": h.get("hostname", ""),
+            "ip": h.get("ip", ""),
+            "device_type": "Server",
+            "os_version": h.get("os_raw", ""),
+            "role_app": "",
+            "mac": h.get("mac", ""),
+            "environment": "",
+            "criticality": "",
+            "virt_platform": h.get("virt_platform", ""),
+            "network_zone": h.get("network_zone", ""),
+            "owner": "",
+            "assessment_type": "VA + Audit",
+            "standard": "",
+            "note": "",
+        }
+        for i, h in enumerate(hosts)
+    ]
+    for r_i, a in enumerate(rows_to_write, 2):
+        scan_st, va_st, prio = matched_map.get(a.get("id"), ("Scanned" if not master_assets else "Missing", {}, "P4"))
         s2.append([
-            f"MC-{i:02d}", g.get("product", ""), g.get("action_type", ""), lvl,
-            g.get("title_vi", ""), g.get("count_crit", 0), g.get("count_high", 0),
-            g.get("count_med", 0), g.get("count_low", 0), float(g.get("max_cvss") or 0),
-            g.get("description_vi") or "", g.get("impact_vi") or need("Ảnh hưởng"), g.get("solution_vi") or "",
+            a.get("stt", r_i - 1), a.get("asset_id", ""), a.get("hostname", ""), a.get("ip", ""),
+            a.get("device_type", ""), a.get("os_version", ""), a.get("role_app", ""), a.get("mac", ""),
+            a.get("environment", ""), a.get("criticality", ""), a.get("virt_platform", ""),
+            a.get("network_zone", ""), a.get("owner", ""), a.get("assessment_type", ""),
+            a.get("standard", ""), a.get("note", ""), scan_st,
+            va_st.get("crit", 0), va_st.get("high", 0), va_st.get("med", 0), va_st.get("low", 0), prio,
         ])
-        r_idx = i + 1
-        for col_i in range(1, 14):
-            body_style(s2.cell(r_idx, col_i))
-        sev_cell = s2.cell(r_idx, 4)
+        for col_i in range(1, 23):
+            body_style(s2.cell(r_i, col_i))
+
+    # 3. Sheet: VA (Detailed Findings)
+    s3 = wb.create_sheet("VA")
+    s3.append([
+        "Asset_ID", "Hostname", "IP", "Plugin ID", "Tên lỗ hổng", "Mức độ",
+        "CVSS v3", "Ưu tiên", "Port", "Protocol", "CVEs", "KEV", "Exploit", "EOL", "Nhóm VA"
+    ])
+    for c in s3[1]:
+        hdr_style(c)
+    for r_i, f in enumerate(va_findings, 2):
+        lvl = SEV_INT.get(int(f.get("severity") or 0), "Thông tin")
+        cves = ", ".join(f.get("cves") or []) if isinstance(f.get("cves"), list) else str(f.get("cves") or "")
+        s3.append([
+            f.get("asset_id") or "", f.get("hostname") or "", f.get("ip") or "",
+            f.get("plugin_id") or "", f.get("plugin_name") or "", lvl,
+            float(f.get("cvss3_base") or 0), f.get("priority") or PRIO_CODE.get(lvl, "P4"),
+            f.get("port") or "", f.get("protocol") or "", cves,
+            "Có" if f.get("is_kev") else "Không",
+            "Có" if f.get("has_exploit") else "Không",
+            "Có" if f.get("is_eol") else "Không",
+            f.get("group_title_vi") or "",
+        ])
+        for col_i in range(1, 16):
+            body_style(s3.cell(r_i, col_i))
+        sev_cell = s3.cell(r_i, 6)
         sev_cell.fill = PatternFill("solid", fgColor=SEV_FILL.get(lvl, WHITE))
         sev_cell.font = Font(name="Times New Roman", size=10, bold=True, color=SEV_FONT.get(lvl, BLACK))
 
-    # Sheet 4: Chi_Tiet_Audit
-    s3 = wb.create_sheet("Chi_Tiet_Audit")
+    # 4. Sheet: VA_Grouped
+    s4 = wb.create_sheet("VA_Grouped")
+    s4.append(["Mã", "Sản phẩm", "Hành động", "Mức độ", "Tiêu đề", "Crit", "High", "Med", "Low", "CVSS Max", "Thiết bị ảnh hưởng", "Mô tả", "Ảnh hưởng", "Khuyến nghị"])
+    for c in s4[1]:
+        hdr_style(c)
+    for i, g in enumerate(va_groups, 1):
+        lvl = SEV_INT.get(int(g.get("max_severity") or 0), "Thông tin")
+        s4.append([
+            f"MC-{i:02d}", g.get("product", ""), g.get("action_type", ""), lvl,
+            g.get("title_vi", ""), g.get("count_crit", 0), g.get("count_high", 0),
+            g.get("count_med", 0), g.get("count_low", 0), float(g.get("max_cvss") or 0),
+            g.get("hosts_summary") or "", g.get("description_vi") or "",
+            g.get("impact_vi") or need("Ảnh hưởng"), g.get("solution_vi") or "",
+        ])
+        r_idx = i + 1
+        for col_i in range(1, 15):
+            body_style(s4.cell(r_idx, col_i))
+        sev_cell = s4.cell(r_idx, 4)
+        sev_cell.fill = PatternFill("solid", fgColor=SEV_FILL.get(lvl, WHITE))
+        sev_cell.font = Font(name="Times New Roman", size=10, bold=True, color=SEV_FONT.get(lvl, BLACK))
+
+    # 5. Sheet: Audit
+    s5 = wb.create_sheet("Audit")
     headers = ["Host", "STT", "Tiêu đề", "Trạng thái", "Giá trị thực tế", "Ghi chú"]
     extra_custom_cols = [c for c in cols if str(c.get("key", "")).startswith("custom_")]
     headers += [c.get("label", c.get("key")) for c in extra_custom_cols]
-    s3.append(headers)
-    for c in s3[1]:
+    s5.append(headers)
+    for c in s5[1]:
         hdr_style(c)
     for i, ar in enumerate(audit_results, 2):
         st = ar.get("status", "UNASSESSED")
@@ -668,11 +813,38 @@ def generate_xlsx(data: dict, out_path: Path):
         ]
         for ec in extra_custom_cols:
             row_vals.append(ec.get("defaultValue") or ec.get("value") or "")
-        s3.append(row_vals)
+        s5.append(row_vals)
         for col_i in range(1, len(row_vals) + 1):
-            body_style(s3.cell(i, col_i))
+            body_style(s5.cell(i, col_i))
         bg_f, fg_c = RESULT_FILL_XLSX.get(st, ("FFF2F2F2", "FF595959"))
-        st_cell = s3.cell(i, 4)
+        st_cell = s5.cell(i, 4)
+        st_cell.fill = PatternFill("solid", fgColor=bg_f)
+        st_cell.font = Font(name="Times New Roman", size=10, bold=True, color=fg_c)
+
+    # 6. Sheet: Audit_Failed_Detail
+    s6 = wb.create_sheet("Audit_Failed_Detail")
+    s6.append(["Host", "STT", "Tiêu đề", "Trạng thái", "Giá trị thực tế", "Evidence Ref", "Ghi chú"])
+    for c in s6[1]:
+        hdr_style(c)
+    failed_rows = [
+        ar for ar in audit_results
+        if ar.get("status") in ("FAILED", "CAUTION", "WARNING", "ERROR")
+    ]
+    for i, ar in enumerate(failed_rows, 2):
+        st = ar.get("status", "FAILED")
+        s6.append([
+            ar.get("ip") or ar.get("hostname") or "",
+            ar.get("stt") or "",
+            ar.get("actual_summary_vi") or ar.get("title") or "",
+            f"{st} ({RESULT_VI.get(st, st)})",
+            ar.get("actual_value") or "",
+            ar.get("evidence_ref") or "",
+            ar.get("note") or "",
+        ])
+        for col_i in range(1, 8):
+            body_style(s6.cell(i, col_i))
+        bg_f, fg_c = RESULT_FILL_XLSX.get(st, ("FFFFC7CE", "FF9C0006"))
+        st_cell = s6.cell(i, 4)
         st_cell.fill = PatternFill("solid", fgColor=bg_f)
         st_cell.font = Font(name="Times New Roman", size=10, bold=True, color=fg_c)
 

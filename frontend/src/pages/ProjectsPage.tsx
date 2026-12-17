@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { apiRequest } from '../services/api';
 import { useToast } from '../components/ToastContext';
 import { SideDrawer } from '../components/SideDrawer';
+import { InfoTip } from '../components/Tooltip';
 import { IconPlus, IconFolder } from '../components/SvgIcons';
 
 export const ProjectsPage: React.FC = () => {
@@ -41,11 +42,9 @@ export const ProjectsPage: React.FC = () => {
   return (
     <div className="flex-col gap-4">
       <div className="flex items-center justify-between">
-        <div>
-          <h2>Dự án Đánh giá ATTT (VA &amp; Audit)</h2>
-          <p className="page-desc">
-            Quản lý thiết bị, rà soát Audit trực tiếp, gom nhóm VA Zero-Miss &amp; xuất báo cáo chuẩn NCS
-          </p>
+        <div className="flex items-center gap-2">
+          <h2>Dự án Đánh giá ATTT</h2>
+          <InfoTip text="Quản lý Host Master, rà soát Audit trực tiếp, gom nhóm VA Zero-Miss và xuất báo cáo chuẩn NCS." />
         </div>
         <button className="btn btn-primary" onClick={() => setOpen(true)}>
           <IconPlus />
@@ -69,7 +68,7 @@ export const ProjectsPage: React.FC = () => {
           <tbody>
             {projects.map((p) => (
               <tr key={p.id} onClick={() => navigate(`/projects/${p.id}`)} style={{ cursor: 'pointer' }}>
-                <td>
+                <td className="mono">
                   <strong>{p.code}</strong>
                 </td>
                 <td>

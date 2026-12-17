@@ -65,6 +65,29 @@ export async function crossMap(req, res, next) {
   }
 }
 
+export async function updateTemplateTestcase(req, res, next) {
+  try {
+    const testcase = await checklistService.updateTemplateTestcase(
+      req.params.id,
+      req.params.tcId,
+      req.body,
+      req.user.id
+    );
+    res.json({ testcase });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function deleteTemplateTestcase(req, res, next) {
+  try {
+    const out = await checklistService.deleteTemplateTestcase(req.params.id, req.params.tcId);
+    res.json(out);
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function updateTranslation(req, res, next) {
   try {
     const tr = await checklistService.upsertTestcaseTranslation(

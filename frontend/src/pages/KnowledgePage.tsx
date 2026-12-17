@@ -4,6 +4,7 @@ import { useAuth } from '../store/AuthContext';
 import { useToast } from '../components/ToastContext';
 import { SideDrawer } from '../components/SideDrawer';
 import { FileDropzone } from '../components/FileDropzone';
+import { InfoTip } from '../components/Tooltip';
 import { IconCheck, IconClose, IconTrash, IconDownload, IconUpload } from '../components/SvgIcons';
 
 export const KnowledgePage: React.FC = () => {
@@ -73,11 +74,9 @@ export const KnowledgePage: React.FC = () => {
 
   return (
     <div className="flex-col gap-4">
-      <div>
+      <div className="flex items-center gap-2">
         <h2>Tri thức Dùng chung, Parser &amp; Đề xuất MCP</h2>
-        <p className="page-desc">
-          Quản lý VA Cache, CIS Cross-Map Cache, Template Parser Scripts và hàng chờ duyệt từ MCP
-        </p>
+        <InfoTip text="Quản lý VA Cache, CIS Cross-Map Cache, Template Parser Scripts và hàng chờ duyệt từ MCP." />
       </div>
 
       {/* Parser Scripts */}

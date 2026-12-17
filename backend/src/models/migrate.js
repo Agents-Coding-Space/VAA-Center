@@ -371,6 +371,49 @@ export async function runMigrations() {
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     finished_at TIMESTAMPTZ
   );
+
+  -- P1/P2 Idempotent Schema Upgrades
+  ALTER TABLE template_testcases ADD COLUMN IF NOT EXISTS cis_mapping_id VARCHAR(120);
+  ALTER TABLE template_testcases ADD COLUMN IF NOT EXISTS standard_ref VARCHAR(150);
+  ALTER TABLE template_testcases ADD COLUMN IF NOT EXISTS command_text TEXT;
+  ALTER TABLE template_testcases ADD COLUMN IF NOT EXISTS note TEXT;
+
+  ALTER TABLE custom_testcases ADD COLUMN IF NOT EXISTS cis_mapping_id VARCHAR(120);
+  ALTER TABLE custom_testcases ADD COLUMN IF NOT EXISTS standard_ref VARCHAR(150);
+  ALTER TABLE custom_testcases ADD COLUMN IF NOT EXISTS check_type VARCHAR(120);
+  ALTER TABLE custom_testcases ADD COLUMN IF NOT EXISTS command_text TEXT;
+  ALTER TABLE custom_testcases ADD COLUMN IF NOT EXISTS expected_value TEXT;
+  ALTER TABLE custom_testcases ADD COLUMN IF NOT EXISTS title_vi TEXT;
+  ALTER TABLE custom_testcases ADD COLUMN IF NOT EXISTS description_vi TEXT;
+  ALTER TABLE custom_testcases ADD COLUMN IF NOT EXISTS impact_vi TEXT;
+  ALTER TABLE custom_testcases ADD COLUMN IF NOT EXISTS solution_vi TEXT;
+  ALTER TABLE custom_testcases ADD COLUMN IF NOT EXISTS note TEXT;
+
+  ALTER TABLE projects ADD COLUMN IF NOT EXISTS master_info_json JSONB NOT NULL DEFAULT '{}'::jsonb;
+  ALTER TABLE project_hosts ADD COLUMN IF NOT EXISTS asset_id VARCHAR(100);
+
+  CREATE TABLE IF NOT EXISTS project_master_assets (
+    id SERIAL PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    stt INTEGER NOT NULL DEFAULT 1,
+    asset_id VARCHAR(100),
+    hostname VARCHAR(255),
+    ip VARCHAR(100),
+    device_type VARCHAR(120),
+    os_version TEXT,
+    role_app TEXT,
+    mac VARCHAR(100),
+    environment VARCHAR(100),
+    criticality VARCHAR(100),
+    virt_platform VARCHAR(100),
+    network_zone VARCHAR(120),
+    owner VARCHAR(200),
+    assessment_type VARCHAR(120),
+    standard VARCHAR(200),
+    note TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  );
   `;
 
   await query(sql);

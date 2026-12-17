@@ -1,20 +1,25 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { apiRequest, downloadFile } from '../services/api';
 import { useAuth } from '../store/AuthContext';
 import { useToast } from '../components/ToastContext';
 import { useDebounce } from '../hooks/useDebounce';
 import { SideDrawer } from '../components/SideDrawer';
 import { FileDropzone } from '../components/FileDropzone';
+import { InfoTip, Tooltip } from '../components/Tooltip';
+import { TestcaseEditorDrawer, TestcaseDraft } from '../components/TestcaseEditorDrawer';
 import {
   IconUpload,
   IconSearch,
   IconLock,
   IconTrash,
-  IconCode,
   IconCheck,
   IconPlus,
   IconDownload,
   IconSparkles,
+  IconChevronRight,
+  IconChevronDown,
+  IconGripVertical,
+  IconEdit,
 } from '../components/SvgIcons';
 
 export const LibraryPage: React.FC = () => {
@@ -29,7 +34,7 @@ export const LibraryPage: React.FC = () => {
   const [detail, setDetail] = useState<any>(null);
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounce(search, 250);
-  const [page, setPage] = useState(1);
+  const [expandedTplCats, setExpandedTplCats] = useState<Record<number, boolean>>({});
 
   // Upload Dropzone state (Templates)
   const [showUploadPanel, setShowUploadPanel] = useState(false);
@@ -41,24 +46,15 @@ export const LibraryPage: React.FC = () => {
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [attachPdfFiles, setAttachPdfFiles] = useState<File[]>([]);
 
-  // Testcase Drawer
-  const [activeTc, setActiveTc] = useState<any>(null);
+  // Template Testcase Editor Drawer
+  const [activeTplTc, setActiveTplTc] = useState<any>(null);
   const [tcScript, setTcScript] = useState('');
-  const [trForm, setTrForm] = useState({
-    title_vi: '',
-    description_vi: '',
-    rationale_vi: '',
-    impact_vi: '',
-    solution_vi: '',
-    is_verified: false,
-    version: 1,
-  });
 
   // Cross-map state
   const [crossTargetId, setCrossTargetId] = useState<number | ''>('');
   const [crossMapResult, setCrossMapResult] = useState<any>(null);
 
-  // Custom Checklists & Split-Pane Builder state
+  // Custom Checklists & 2-Level Split-Pane Builder
   const [customs, setCustoms] = useState<any[]>([]);
   const [selectedCustomId, setSelectedCustomId] = useState<number | null>(null);
   const [customDetail, setCustomDetail] = useState<any>(null);
@@ -75,23 +71,24 @@ export const LibraryPage: React.FC = () => {
   const [builderSourceTplId, setBuilderSourceTplId] = useState<number | null>(null);
   const [builderSourceDetail, setBuilderSourceDetail] = useState<any>(null);
   const [builderSearch, setBuilderSearch] = useState('');
-  const [builderCatFilter, setBuilderCatFilter] = useState<string>('');
+  const debouncedBuilderSearch = useDebounce(builderSearch, 200);
+  const [expandedSrcCats, setExpandedSrcCats] = useState<Record<number, boolean>>({});
   const [builderCheckedSourceIds, setBuilderCheckedSourceIds] = useState<number[]>([]);
   const [dropActive, setDropActive] = useState(false);
+  const [dropOverCatId, setDropOverCatId] = useState<number | null>(null);
 
-  // Builder right-pane actions
+  // Builder right-pane tree state
+  const [expandedCustomCats, setExpandedCustomCats] = useState<Record<number, boolean>>({});
+  const [newCatName, setNewCatName] = useState('');
+  const [renamingCatId, setRenamingCatId] = useState<number | null>(null);
+  const [renamingCatValue, setRenamingCatValue] = useState('');
   const [selectedMergeIds, setSelectedMergeIds] = useState<number[]>([]);
   const [dragReorderIdx, setDragReorderIdx] = useState<number | null>(null);
-  const [editCustomTc, setEditCustomTc] = useState<any>(null);
-  const [editCustomForm, setEditCustomForm] = useState({
-    title: '',
-    description: '',
-    solution: '',
-    is_manual: false,
-    script_content: '',
-  });
-  const [manualOpen, setManualOpen] = useState(false);
-  const [manualForm, setManualForm] = useState({ title: '', description: '', solution: '', is_manual: true });
+  const [customEditorState, setCustomEditorState] = useState<{
+    open: boolean;
+    isCreate: boolean;
+    tc: any | null;
+  }>({ open: false, isCreate: false, tc: null });
 
   const loadTemplates = async () => {
     const res = await apiRequest<{ templates: any[] }>('/api/templates');
@@ -113,31 +110,99 @@ export const LibraryPage: React.FC = () => {
     loadCustoms().catch(() => {});
   }, []);
 
+  const refreshTemplateDetail = async (tplId: number, q = debouncedSearch) => {
+    const res: any = await apiRequest(
+      `/api/templates/${tplId}?search=${encodeURIComponent(q)}&page=1&limit=1000`
+    );
+    setDetail(res);
+    const cats = res.categories || [];
+    setExpandedTplCats((prev) => {
+      const next = { ...prev };
+      if (Object.keys(next).length === 0 && cats[0]) next[cats[0].id] = true;
+      if (q.trim()) cats.forEach((c: any) => (next[c.id] = true));
+      return next;
+    });
+  };
+
   useEffect(() => {
     if (!selectedTemplateId) return;
-    apiRequest(
-      `/api/templates/${selectedTemplateId}?search=${encodeURIComponent(debouncedSearch)}&page=${page}&limit=50`
-    )
-      .then((res) => setDetail(res))
-      .catch((e) => notify(e.message, 'error'));
-  }, [selectedTemplateId, debouncedSearch, page]);
+    refreshTemplateDetail(selectedTemplateId, debouncedSearch).catch((e) => notify(e.message, 'error'));
+  }, [selectedTemplateId, debouncedSearch]);
 
   useEffect(() => {
     if (!builderSourceTplId) return;
-    apiRequest(`/api/templates/${builderSourceTplId}?search=${encodeURIComponent(builderSearch)}&page=1&limit=200`)
-      .then((res) => setBuilderSourceDetail(res))
+    apiRequest(
+      `/api/templates/${builderSourceTplId}?search=${encodeURIComponent(debouncedBuilderSearch)}&page=1&limit=1000`
+    )
+      .then((res: any) => {
+        setBuilderSourceDetail(res);
+        const cats = res.categories || [];
+        setExpandedSrcCats((prev) => {
+          const next = { ...prev };
+          if (Object.keys(next).length === 0 && cats[0]) next[cats[0].id] = true;
+          if (debouncedBuilderSearch.trim()) cats.forEach((c: any) => (next[c.id] = true));
+          return next;
+        });
+      })
       .catch(() => {});
-  }, [builderSourceTplId, builderSearch]);
+  }, [builderSourceTplId, debouncedBuilderSearch]);
+
+  const applyCustomDetail = (res: any) => {
+    setCustomDetail(res);
+    setSelectedMergeIds([]);
+    const cats = res.categories || [];
+    setExpandedCustomCats((prev) => {
+      const next = { ...prev };
+      cats.forEach((c: any) => {
+        if (next[c.id] === undefined) next[c.id] = true;
+      });
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (!selectedCustomId) return;
     apiRequest(`/api/custom-checklists/${selectedCustomId}`)
-      .then((res) => {
-        setCustomDetail(res);
-        setSelectedMergeIds([]);
-      })
+      .then(applyCustomDetail)
       .catch((e) => notify(e.message, 'error'));
   }, [selectedCustomId]);
+
+  const tplTree = useMemo(() => {
+    if (!detail) return [];
+    const byCat = new Map<number, any[]>();
+    for (const tc of detail.testcases || []) {
+      if (!byCat.has(tc.category_id)) byCat.set(tc.category_id, []);
+      byCat.get(tc.category_id)!.push(tc);
+    }
+    return (detail.categories || [])
+      .map((cat: any) => ({ ...cat, items: byCat.get(cat.id) || [] }))
+      .filter((cat: any) => !debouncedSearch.trim() || cat.items.length > 0);
+  }, [detail, debouncedSearch]);
+
+  const builderSourceTree = useMemo(() => {
+    if (!builderSourceDetail) return [];
+    const byCat = new Map<number, any[]>();
+    for (const tc of builderSourceDetail.testcases || []) {
+      if (!byCat.has(tc.category_id)) byCat.set(tc.category_id, []);
+      byCat.get(tc.category_id)!.push(tc);
+    }
+    return (builderSourceDetail.categories || [])
+      .map((cat: any) => ({ ...cat, items: byCat.get(cat.id) || [] }))
+      .filter((cat: any) => !debouncedBuilderSearch.trim() || cat.items.length > 0);
+  }, [builderSourceDetail, debouncedBuilderSearch]);
+
+  const customTree = useMemo(() => {
+    if (!customDetail) return [];
+    const byCat = new Map<number, any[]>();
+    for (const tc of customDetail.testcases || []) {
+      if (!byCat.has(tc.custom_category_id)) byCat.set(tc.custom_category_id, []);
+      byCat.get(tc.custom_category_id)!.push(tc);
+    }
+    return (customDetail.categories || []).map((cat: any) => ({
+      ...cat,
+      items: byCat.get(cat.id) || [],
+    }));
+  }, [customDetail]);
 
   const handleUploadTemplates = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -165,7 +230,7 @@ export const LibraryPage: React.FC = () => {
       setShowUploadPanel(false);
       await loadTemplates();
       if (lastTpl) setSelectedTemplateId(lastTpl.id);
-      notify(`Đã nạp ${auditFiles.length} file .audit thành công!`, 'success');
+      notify(`Đã nạp ${auditFiles.length} file .audit thành công.`, 'success');
     } catch (err: any) {
       notify(err.message, 'error');
     } finally {
@@ -179,14 +244,13 @@ export const LibraryPage: React.FC = () => {
     try {
       const fd = new FormData();
       fd.append('pdf', attachPdfFiles[0]);
-      const res = await apiRequest(`/api/templates/${selectedTemplateId}/pdf`, {
+      const res: any = await apiRequest(`/api/templates/${selectedTemplateId}/pdf`, {
         method: 'PATCH',
         body: fd,
       });
       setAttachPdfFiles([]);
-      notify(`Đã bổ sung PDF (${res.enriched_count} mục được làm giàu Rationale/Impact).`, 'success');
-      const refreshed = await apiRequest(`/api/templates/${selectedTemplateId}?page=${page}&limit=50`);
-      setDetail(refreshed);
+      notify(`Đã bổ sung PDF (${res.enriched_count} mục được làm giàu).`, 'success');
+      await refreshTemplateDetail(selectedTemplateId);
     } catch (err: any) {
       notify(err.message, 'error');
     }
@@ -205,17 +269,8 @@ export const LibraryPage: React.FC = () => {
     }
   };
 
-  const openTestcase = async (tc: any) => {
-    setActiveTc(tc);
-    setTrForm({
-      title_vi: tc.title_vi || '',
-      description_vi: tc.description_vi || '',
-      rationale_vi: tc.rationale_vi || '',
-      impact_vi: tc.impact_vi || '',
-      solution_vi: tc.solution_vi || '',
-      is_verified: Boolean(tc.is_verified),
-      version: tc.translation_version || 1,
-    });
+  const openTplTestcase = async (tc: any) => {
+    setActiveTplTc(tc);
     try {
       const sc = await apiRequest<{ content: string }>(`/api/templates/testcases/${tc.id}/script`);
       setTcScript(sc.content || '');
@@ -224,21 +279,44 @@ export const LibraryPage: React.FC = () => {
     }
   };
 
-  const saveTranslation = async () => {
-    if (!activeTc) return;
+  const handleSaveTplTestcase = async (draft: TestcaseDraft) => {
+    if (!activeTplTc || !selectedTemplateId) return;
     try {
-      const res = await apiRequest<{ translation: any }>(
-        `/api/templates/testcases/${activeTc.id}/translation`,
-        { method: 'PATCH', body: JSON.stringify(trForm) }
-      );
-      setTrForm((prev) => ({ ...prev, version: res.translation.version }));
-      notify(`Đã lưu bản dịch cho ${activeTc.stt}`, 'success');
-      if (selectedTemplateId) {
-        const refreshed = await apiRequest(
-          `/api/templates/${selectedTemplateId}?search=${encodeURIComponent(debouncedSearch)}&page=${page}&limit=50`
-        );
-        setDetail(refreshed);
+      if (isAdmin) {
+        await apiRequest(`/api/templates/${selectedTemplateId}/testcases/${activeTplTc.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            ...draft,
+            category_id: draft.category_id ? Number(draft.category_id) : undefined,
+          }),
+        });
+      } else {
+        await apiRequest(`/api/templates/testcases/${activeTplTc.id}/translation`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            title_vi: draft.title_vi,
+            description_vi: draft.description_vi,
+            impact_vi: draft.impact_vi,
+            solution_vi: draft.solution_vi,
+          }),
+        });
       }
+      setActiveTplTc(null);
+      await refreshTemplateDetail(selectedTemplateId);
+      notify(`Đã cập nhật testcase ${draft.stt}.`, 'success');
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const handleDeleteTplTestcase = async (tc: any) => {
+    if (!selectedTemplateId || !confirm(`Xóa testcase ${tc.stt}?`)) return;
+    try {
+      await apiRequest(`/api/templates/${selectedTemplateId}/testcases/${tc.id}`, {
+        method: 'DELETE',
+      });
+      await refreshTemplateDetail(selectedTemplateId);
+      notify(`Đã xóa testcase ${tc.stt}.`, 'success');
     } catch (err: any) {
       notify(err.message, 'error');
     }
@@ -274,7 +352,7 @@ export const LibraryPage: React.FC = () => {
     }
   };
 
-  // Custom Checklist Handlers
+  // Custom Checklist Builder Handlers
   const handleCreateCustom = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -296,30 +374,52 @@ export const LibraryPage: React.FC = () => {
     }
   };
 
-  const addSourceItemsToCustom = async (ids: number[]) => {
-    if (!selectedCustomId || ids.length === 0) return;
+  const addSourcePayloadToCustom = async (payload: {
+    template_testcase_ids?: number[];
+    template_category_id?: number;
+    custom_category_id?: number | null;
+  }) => {
+    if (!selectedCustomId) return;
     try {
       const res = await apiRequest(`/api/custom-checklists/${selectedCustomId}/items`, {
         method: 'POST',
-        body: JSON.stringify({ template_testcase_ids: ids }),
+        body: JSON.stringify({ ...payload, hierarchical: true }),
       });
-      setCustomDetail(res);
+      applyCustomDetail(res);
       setBuilderCheckedSourceIds([]);
-      notify(`Đã thêm ${ids.length} testcase vào Custom Checklist.`, 'success');
+      notify('Đã thêm vào Custom Checklist & đánh số cây 2 cấp.', 'success');
     } catch (err: any) {
       notify(err.message, 'error');
     }
   };
 
-  const handleDropToCustom = async (e: React.DragEvent) => {
+  const handleDropToCustom = async (e: React.DragEvent, targetCustomCatId: number | null = null) => {
     e.preventDefault();
+    e.stopPropagation();
     setDropActive(false);
-    const raw = e.dataTransfer.getData('application/x-va-source-ids');
-    if (raw) {
+    setDropOverCatId(null);
+
+    const rawCat = e.dataTransfer.getData('application/x-va-source-cat');
+    if (rawCat) {
+      const catId = Number(rawCat);
+      if (catId) {
+        await addSourcePayloadToCustom({
+          template_category_id: catId,
+          custom_category_id: targetCustomCatId,
+        });
+      }
+      return;
+    }
+
+    const rawIds = e.dataTransfer.getData('application/x-va-source-ids');
+    if (rawIds) {
       try {
-        const ids = JSON.parse(raw);
+        const ids = JSON.parse(rawIds);
         if (Array.isArray(ids) && ids.length > 0) {
-          await addSourceItemsToCustom(ids);
+          await addSourcePayloadToCustom({
+            template_testcase_ids: ids,
+            custom_category_id: targetCustomCatId,
+          });
         }
       } catch {
         // ignore invalid drag payload
@@ -327,17 +427,64 @@ export const LibraryPage: React.FC = () => {
     }
   };
 
-  const handleDropReorder = async (dropIdx: number) => {
-    if (dragReorderIdx === null || dragReorderIdx === dropIdx || !customDetail) return;
+  const handleCreateCustomCat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customDetail || !newCatName.trim()) return;
+    try {
+      const res = await apiRequest(`/api/custom-checklists/${customDetail.checklist.id}/categories`, {
+        method: 'POST',
+        body: JSON.stringify({ name: newCatName.trim() }),
+      });
+      setNewCatName('');
+      applyCustomDetail(res);
+      notify('Đã thêm Category mới.', 'success');
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const handleRenameCustomCat = async (catId: number) => {
+    if (!customDetail || !renamingCatValue.trim()) return;
+    try {
+      const res = await apiRequest(
+        `/api/custom-checklists/${customDetail.checklist.id}/categories/${catId}`,
+        { method: 'PATCH', body: JSON.stringify({ name: renamingCatValue.trim() }) }
+      );
+      setRenamingCatId(null);
+      applyCustomDetail(res);
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const handleDeleteCustomCat = async (catId: number) => {
+    if (!customDetail || !confirm('Xóa Category này và toàn bộ testcase con?')) return;
+    try {
+      const res = await apiRequest(
+        `/api/custom-checklists/${customDetail.checklist.id}/categories/${catId}`,
+        { method: 'DELETE' }
+      );
+      applyCustomDetail(res);
+      notify('Đã xóa Category và đánh số lại STT.', 'success');
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const handleDropReorder = async (dropTcId: number) => {
+    if (dragReorderIdx === null || !customDetail) return;
     const list = [...customDetail.testcases];
-    const [moved] = list.splice(dragReorderIdx, 1);
-    list.splice(dropIdx, 0, moved);
+    const fromIdx = list.findIndex((t) => t.id === dragReorderIdx);
+    const toIdx = list.findIndex((t) => t.id === dropTcId);
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+    const [moved] = list.splice(fromIdx, 1);
+    list.splice(toIdx, 0, moved);
     setDragReorderIdx(null);
     const res = await apiRequest(`/api/custom-checklists/${customDetail.checklist.id}/reorder`, {
       method: 'PUT',
       body: JSON.stringify({ ordered_ids: list.map((t) => t.id) }),
     });
-    setCustomDetail(res);
+    applyCustomDetail(res);
   };
 
   const handleMergeSelected = async () => {
@@ -346,8 +493,7 @@ export const LibraryPage: React.FC = () => {
       method: 'POST',
       body: JSON.stringify({ testcase_ids: selectedMergeIds }),
     });
-    setCustomDetail(res);
-    setSelectedMergeIds([]);
+    applyCustomDetail(res);
     notify('Đã gộp testcase & sinh sub-script gộp.', 'success');
   };
 
@@ -356,46 +502,63 @@ export const LibraryPage: React.FC = () => {
     const res = await apiRequest(`/api/custom-checklists/${customDetail.checklist.id}/items/${tcId}`, {
       method: 'DELETE',
     });
-    setCustomDetail(res);
-    notify('Đã xóa testcase và đánh số lại STT.', 'success');
+    applyCustomDetail(res);
+    notify('Đã xóa testcase và đánh số lại.', 'success');
   };
 
-  const saveEditCustomItem = async () => {
-    if (!customDetail || !editCustomTc) return;
-    const res = await apiRequest(
-      `/api/custom-checklists/${customDetail.checklist.id}/items/${editCustomTc.id}`,
-      { method: 'PATCH', body: JSON.stringify(editCustomForm) }
-    );
-    setCustomDetail(res);
-    setEditCustomTc(null);
-    notify('Đã cập nhật testcase trong Custom Checklist.', 'success');
-  };
-
-  const saveManualItem = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSaveCustomItem = async (draft: TestcaseDraft) => {
     if (!customDetail) return;
-    const res = await apiRequest(`/api/custom-checklists/${customDetail.checklist.id}/items`, {
-      method: 'POST',
-      body: JSON.stringify({ manual_item: manualForm }),
-    });
-    setCustomDetail(res);
-    setManualOpen(false);
-    setManualForm({ title: '', description: '', solution: '', is_manual: true });
-    notify('Đã thêm testcase thủ công.', 'success');
+    try {
+      let res;
+      if (customEditorState.isCreate) {
+        res = await apiRequest(`/api/custom-checklists/${customDetail.checklist.id}/items`, {
+          method: 'POST',
+          body: JSON.stringify({
+            custom_category_id: draft.custom_category_id ? Number(draft.custom_category_id) : null,
+            hierarchical: true,
+            manual_item: {
+              ...draft,
+              custom_category_id: draft.custom_category_id ? Number(draft.custom_category_id) : undefined,
+            },
+          }),
+        });
+      } else if (customEditorState.tc) {
+        res = await apiRequest(
+          `/api/custom-checklists/${customDetail.checklist.id}/items/${customEditorState.tc.id}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({
+              ...draft,
+              custom_category_id: draft.custom_category_id ? Number(draft.custom_category_id) : undefined,
+              script_content: draft.script_content || undefined,
+            }),
+          }
+        );
+      }
+      applyCustomDetail(res);
+      setCustomEditorState({ open: false, isCreate: false, tc: null });
+      notify('Đã lưu testcase trong Custom Checklist.', 'success');
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
   };
 
-  const filteredSourceTcs = (builderSourceDetail?.testcases || []).filter(
-    (tc: any) => !builderCatFilter || String(tc.category_id) === builderCatFilter
-  );
+  const toggleAllCats = (
+    cats: any[],
+    setter: React.Dispatch<React.SetStateAction<Record<number, boolean>>>,
+    open: boolean
+  ) => {
+    const map: Record<number, boolean> = {};
+    cats.forEach((c) => (map[c.id] = open));
+    setter(map);
+  };
 
   return (
     <div className="flex-col gap-4">
       <div className="flex items-center justify-between" style={{ flexWrap: 'wrap', gap: 12 }}>
-        <div>
+        <div className="flex items-center gap-2">
           <h2>Kho Checklist &amp; Script</h2>
-          <p className="page-desc">
-            Quản lý nguồn Template .audit/.pdf bất biến và trình dựng Custom Checklist kéo-thả 2 cột
-          </p>
+          <InfoTip text="Template .audit chuẩn 2 cấp Category → Testcase và Custom Builder kéo-thả theo Category hoặc từng mục." />
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -425,18 +588,18 @@ export const LibraryPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Prominent Inline Drag-and-Drop Upload Panel for Templates */}
+      {/* Upload Dropzone Panel */}
       {mode === 'templates' && isAdmin && showUploadPanel && (
         <form onSubmit={handleUploadTemplates} className="card flex-col gap-4">
           <div className="flex items-center justify-between">
-            <h3>Tải lên file .audit (một hoặc nhiều file) &amp; CIS Benchmark .pdf</h3>
+            <h3>Tải lên .audit &amp; CIS Benchmark .pdf</h3>
             <button type="button" className="btn btn-sm" onClick={() => setShowUploadPanel(false)}>
               Thu gọn
             </button>
           </div>
           <div className="grid-2">
             <div>
-              <label className="form-label">Tên Template (để trống để lấy tự động từ file)</label>
+              <label className="form-label">Tên Template (tùy chọn)</label>
               <input
                 className="input"
                 value={uploadName}
@@ -460,7 +623,6 @@ export const LibraryPage: React.FC = () => {
               multiple
               files={auditFiles}
               onChange={setAuditFiles}
-              hint="Hỗ trợ chọn nhiều file .audit cùng lúc"
               progress={uploadProgress}
             />
             <FileDropzone
@@ -468,7 +630,6 @@ export const LibraryPage: React.FC = () => {
               accept=".pdf"
               files={pdfFiles}
               onChange={setPdfFiles}
-              hint="Tự động trích xuất Summary Table, Rationale & Impact"
             />
           </div>
           <div>
@@ -481,9 +642,9 @@ export const LibraryPage: React.FC = () => {
       )}
 
       {mode === 'templates' ? (
-        <div className="grid-2" style={{ gridTemplateColumns: '320px 1fr', alignItems: 'start' }}>
+        <div className="grid-2" style={{ gridTemplateColumns: '290px 1fr', alignItems: 'start' }}>
           <div className="card flex-col gap-2">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between mb-2">
               <h3>Templates ({templates.length})</h3>
               {!isAdmin && (
                 <span className="badge badge-neutral">
@@ -496,61 +657,60 @@ export const LibraryPage: React.FC = () => {
                 key={t.id}
                 onClick={() => {
                   setSelectedTemplateId(t.id);
-                  setPage(1);
                   setCrossMapResult(null);
                 }}
                 style={{
-                  padding: 12,
-                  borderRadius: 9,
+                  padding: 10,
+                  borderRadius: 6,
                   cursor: 'pointer',
                   border: '1px solid var(--border)',
                   background: selectedTemplateId === t.id ? 'var(--accent-soft)' : 'transparent',
                 }}
               >
-                <div className="flex items-center justify-between">
-                  <strong style={{ fontSize: 14 }}>{t.name}</strong>
+                <div className="flex items-center justify-between gap-2">
+                  <strong style={{ fontSize: 13.5 }}>{t.name}</strong>
                   {isAdmin && (
                     <button
-                      className="btn btn-sm"
+                      className="btn btn-sm btn-icon btn-ghost"
                       onClick={(e) => {
                         e.stopPropagation();
                         handleDeleteTemplate(t.id);
                       }}
+                      title="Xóa Template"
                     >
-                      <IconTrash />
+                      <IconTrash size={14} />
                     </button>
                   )}
                 </div>
                 <div className="text-muted mt-2">
                   {t.standard} · {t.os_type} · {t.testcase_count} mục
-                  {t.pdf_file_name ? ` · PDF: ${t.pdf_file_name}` : ''}
                 </div>
               </div>
             ))}
           </div>
 
-          <div className="card flex-col gap-4">
+          <div className="card flex-col gap-3">
             {detail ? (
               <>
                 <div className="flex items-center justify-between gap-3" style={{ flexWrap: 'wrap' }}>
                   <div>
                     <h3>{detail.template.name}</h3>
                     <div className="text-muted">
-                      {detail.categories.length} nhóm · {detail.pagination.total} testcase · Đã dịch{' '}
+                      {detail.categories.length} nhóm · {detail.testcases.length} testcase · Đã dịch{' '}
                       {detail.testcases.filter((x: any) => x.title_vi).length}
                     </div>
                   </div>
                   <div className="flex items-center gap-2" style={{ flexWrap: 'wrap' }}>
                     <button className="btn btn-sm" onClick={triggerAiTranslateTemplate}>
-                      <IconSparkles /> AI Việt hóa Template
+                      <IconSparkles size={14} /> AI Việt hóa
                     </button>
                     <select
-                      className="select"
-                      style={{ width: 220 }}
+                      className="select select-sm"
+                      style={{ width: 200 }}
                       value={crossTargetId}
                       onChange={(e) => setCrossTargetId(e.target.value ? Number(e.target.value) : '')}
                     >
-                      <option value="">-- Map chéo sang CIS --</option>
+                      <option value="">-- Map chéo CIS --</option>
                       {templates
                         .filter((t) => t.id !== detail.template.id)
                         .map((t) => (
@@ -560,7 +720,7 @@ export const LibraryPage: React.FC = () => {
                         ))}
                     </select>
                     <button className="btn btn-sm" onClick={() => runCrossMap(false)} disabled={!crossTargetId}>
-                      Map chéo CIS
+                      Map chéo
                     </button>
                     <button className="btn btn-sm" onClick={() => runCrossMap(true)} disabled={!crossTargetId}>
                       + AI Fallback
@@ -569,43 +729,54 @@ export const LibraryPage: React.FC = () => {
                 </div>
 
                 {isAdmin && (
-                  <div className="card" style={{ background: 'var(--bg-hover)', padding: 14 }}>
-                    <div className="flex items-center justify-between gap-3" style={{ flexWrap: 'wrap' }}>
-                      <div style={{ flex: 1, minWidth: 260 }}>
-                        <FileDropzone
-                          label="Bổ sung / Cập nhật file .pdf CIS cho Template này"
-                          accept=".pdf"
-                          files={attachPdfFiles}
-                          onChange={setAttachPdfFiles}
-                        />
-                      </div>
-                      <button
-                        className="btn btn-primary btn-sm"
-                        disabled={attachPdfFiles.length === 0}
-                        onClick={handleAttachPdf}
-                      >
-                        Nạp PDF bổ sung
-                      </button>
+                  <div className="flex items-center justify-between gap-3" style={{ flexWrap: 'wrap' }}>
+                    <div style={{ flex: 1, minWidth: 260 }}>
+                      <FileDropzone
+                        label="Bổ sung .pdf CIS cho Template"
+                        accept=".pdf"
+                        files={attachPdfFiles}
+                        onChange={setAttachPdfFiles}
+                      />
                     </div>
+                    <button
+                      className="btn btn-primary btn-sm"
+                      disabled={attachPdfFiles.length === 0}
+                      onClick={handleAttachPdf}
+                    >
+                      Nạp PDF bổ sung
+                    </button>
                   </div>
                 )}
 
-                <div className="flex items-center gap-2">
-                  <IconSearch />
-                  <input
-                    className="input"
-                    placeholder="Tìm STT, tiêu đề, policy_key, tech_key..."
-                    value={search}
-                    onChange={(e) => {
-                      setSearch(e.target.value);
-                      setPage(1);
-                    }}
-                  />
+                <div className="flex items-center justify-between gap-2" style={{ flexWrap: 'wrap' }}>
+                  <div className="flex items-center gap-2" style={{ flex: 1, minWidth: 240 }}>
+                    <IconSearch />
+                    <input
+                      className="input"
+                      placeholder="Tìm STT, tiêu đề, policy_key, tech_key..."
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                    />
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => toggleAllCats(detail.categories || [], setExpandedTplCats, true)}
+                    >
+                      Mở tất cả
+                    </button>
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => toggleAllCats(detail.categories || [], setExpandedTplCats, false)}
+                    >
+                      Thu gọn tất cả
+                    </button>
+                  </div>
                 </div>
 
                 {crossMapResult && (
-                  <div className="card" style={{ background: 'var(--bg-subtle)' }}>
-                    <div className="flex items-center justify-between mb-3">
+                  <div className="card" style={{ background: 'var(--surface-2)' }}>
+                    <div className="flex items-center justify-between mb-2">
                       <strong>
                         Map chéo: {crossMapResult.matched_count}/{crossMapResult.total_source} khớp
                       </strong>
@@ -613,7 +784,7 @@ export const LibraryPage: React.FC = () => {
                         Đóng
                       </button>
                     </div>
-                    <div className="table-wrap">
+                    <div className="table-wrap" style={{ maxHeight: 260 }}>
                       <table>
                         <thead>
                           <tr>
@@ -627,13 +798,21 @@ export const LibraryPage: React.FC = () => {
                           {crossMapResult.mappings.map((m: any) => (
                             <tr key={m.source_id}>
                               <td>
-                                <strong>{m.source_stt}</strong> — {m.source_title}
+                                <span className="mono">{m.source_stt}</span> — {m.source_title}
                               </td>
-                              <td>{m.target_stt ? `${m.target_stt} — ${m.target_title}` : 'Chưa khớp'}</td>
+                              <td>
+                                {m.target_stt ? (
+                                  <>
+                                    <span className="mono">{m.target_stt}</span> — {m.target_title}
+                                  </>
+                                ) : (
+                                  'Chưa khớp'
+                                )}
+                              </td>
                               <td>
                                 <span className="badge badge-info">{m.match_reason}</span>
                               </td>
-                              <td>{Math.round(m.confidence * 100)}%</td>
+                              <td className="mono">{Math.round(m.confidence * 100)}%</td>
                             </tr>
                           ))}
                         </tbody>
@@ -642,40 +821,89 @@ export const LibraryPage: React.FC = () => {
                   </div>
                 )}
 
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th style={{ width: 100 }}>STT</th>
-                        <th>Tiêu đề &amp; Bản dịch</th>
-                        <th style={{ width: 140 }}>Loại</th>
-                        <th style={{ width: 110 }}>Chế độ</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {detail.testcases.map((tc: any) => (
-                        <tr key={tc.id} onClick={() => openTestcase(tc)} style={{ cursor: 'pointer' }}>
-                          <td>
-                            <strong>{tc.stt}</strong>
-                          </td>
-                          <td>
-                            <div>{tc.title}</div>
-                            {tc.title_vi && <div className="text-muted">VI: {tc.title_vi}</div>}
-                          </td>
-                          <td>
-                            <span className="badge badge-neutral">{tc.check_type}</span>
-                          </td>
-                          <td>
-                            {tc.is_manual ? (
-                              <span className="badge badge-warning">Manual</span>
-                            ) : (
-                              <span className="badge badge-success">Auto</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                {/* 2-Level Collapsible Template Tree */}
+                <div className="tree-list">
+                  {tplTree.map((cat: any) => {
+                    const isOpen = Boolean(expandedTplCats[cat.id]);
+                    return (
+                      <div key={cat.id}>
+                        <div
+                          className="tree-cat-row"
+                          onClick={() =>
+                            setExpandedTplCats((p) => ({ ...p, [cat.id]: !p[cat.id] }))
+                          }
+                        >
+                          <div className="flex items-center gap-2">
+                            {isOpen ? <IconChevronDown /> : <IconChevronRight />}
+                            <span className="mono" style={{ fontWeight: 600 }}>
+                              {cat.stt}
+                            </span>
+                            <strong style={{ fontSize: 13.5 }}>{cat.name}</strong>
+                          </div>
+                          <span className="badge badge-neutral">{cat.items.length} mục</span>
+                        </div>
+
+                        {isOpen &&
+                          cat.items.map((tc: any) => (
+                            <div key={tc.id} className="tree-tc-row">
+                              <span className="mono" style={{ fontWeight: 600, minWidth: 82 }}>
+                                {tc.stt}
+                              </span>
+                              <div
+                                style={{ minWidth: 0, cursor: 'pointer' }}
+                                onClick={() => openTplTestcase(tc)}
+                              >
+                                <div className="flex items-center gap-2">
+                                  <span style={{ fontWeight: 500 }}>{tc.title}</span>
+                                  {(tc.description || tc.solution) && (
+                                    <Tooltip
+                                      content={(tc.description_vi || tc.description || tc.solution).slice(0, 180)}
+                                    >
+                                      <span className="text-muted mono" style={{ fontSize: 11 }}>
+                                        [?]
+                                      </span>
+                                    </Tooltip>
+                                  )}
+                                </div>
+                                {tc.title_vi && (
+                                  <div className="text-muted">VI: {tc.title_vi}</div>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <span className="badge badge-neutral mono">{tc.check_type || 'CMD'}</span>
+                                {tc.is_manual ? (
+                                  <span className="badge badge-warning">Manual</span>
+                                ) : (
+                                  <span className="badge badge-success">Auto</span>
+                                )}
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  onClick={() => openTplTestcase(tc)}
+                                >
+                                  <IconEdit size={13} /> Sửa
+                                </button>
+                                {isAdmin && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-icon"
+                                    onClick={() => handleDeleteTplTestcase(tc)}
+                                    title="Xóa testcase"
+                                  >
+                                    <IconTrash size={14} />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                      </div>
+                    );
+                  })}
+                  {tplTree.length === 0 && (
+                    <div className="text-muted" style={{ padding: 28, textAlign: 'center' }}>
+                      Không tìm thấy testcase phù hợp.
+                    </div>
+                  )}
                 </div>
               </>
             ) : (
@@ -684,22 +912,24 @@ export const LibraryPage: React.FC = () => {
           </div>
         </div>
       ) : (
-        /* SPLIT-PANE DRAG-AND-DROP CUSTOM CHECKLIST BUILDER */
+        /* 2-LEVEL SPLIT-PANE DRAG-AND-DROP CUSTOM CHECKLIST BUILDER */
         <div className="flex-col gap-3">
-          <div className="card flex items-center gap-3" style={{ flexWrap: 'wrap', padding: 14 }}>
-            <strong style={{ fontSize: 14 }}>Custom Checklist đang dựng:</strong>
-            <select
-              className="select"
-              style={{ width: 320 }}
-              value={selectedCustomId || ''}
-              onChange={(e) => setSelectedCustomId(Number(e.target.value))}
-            >
-              {customs.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.code} — {c.name} ({c.visibility})
-                </option>
-              ))}
-            </select>
+          <div className="card flex items-center justify-between gap-3" style={{ flexWrap: 'wrap', padding: 12 }}>
+            <div className="flex items-center gap-3" style={{ flexWrap: 'wrap' }}>
+              <strong style={{ fontSize: 13.5 }}>Custom Checklist:</strong>
+              <select
+                className="select"
+                style={{ width: 320 }}
+                value={selectedCustomId || ''}
+                onChange={(e) => setSelectedCustomId(Number(e.target.value))}
+              >
+                {customs.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.code} — {c.name} ({c.visibility})
+                  </option>
+                ))}
+              </select>
+            </div>
             {customDetail && (
               <button
                 className="btn btn-primary btn-sm"
@@ -710,33 +940,47 @@ export const LibraryPage: React.FC = () => {
                   )
                 }
               >
-                <IconDownload /> Tải Master-Script Bundle (.zip)
+                <IconDownload size={14} /> Tải Master-Script Bundle (.zip)
               </button>
             )}
           </div>
 
-          <div className="grid-2" style={{ alignItems: 'start' }}>
-            {/* LEFT PANE: Source Testcases from .audit Templates */}
+          <div className="split-pane">
+            {/* LEFT PANE: 2-Level Source Template Tree */}
             <div className="card flex-col gap-3">
-              <div className="flex items-center justify-between">
-                <h3>1. Nguồn Testcase (.audit)</h3>
-                <button
-                  className="btn btn-primary btn-sm"
-                  disabled={!selectedCustomId || builderCheckedSourceIds.length === 0}
-                  onClick={() => addSourceItemsToCustom(builderCheckedSourceIds)}
-                >
-                  + Thêm ({builderCheckedSourceIds.length}) mục sang phải
-                </button>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h3>1. Nguồn .audit (2 cấp)</h3>
+                  <InfoTip text="Kéo-thả cả Category hoặc từng Testcase sang phải, hoặc bấm + để thêm nhanh." />
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => toggleAllCats(builderSourceDetail?.categories || [], setExpandedSrcCats, true)}
+                  >
+                    Mở hết
+                  </button>
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => toggleAllCats(builderSourceDetail?.categories || [], setExpandedSrcCats, false)}
+                  >
+                    Gọn
+                  </button>
+                  <button
+                    className="btn btn-primary btn-sm"
+                    disabled={!selectedCustomId || builderCheckedSourceIds.length === 0}
+                    onClick={() => addSourcePayloadToCustom({ template_testcase_ids: builderCheckedSourceIds })}
+                  >
+                    + Thêm ({builderCheckedSourceIds.length})
+                  </button>
+                </div>
               </div>
 
               <div className="grid-2">
                 <select
                   className="select"
                   value={builderSourceTplId || ''}
-                  onChange={(e) => {
-                    setBuilderSourceTplId(Number(e.target.value));
-                    setBuilderCatFilter('');
-                  }}
+                  onChange={(e) => setBuilderSourceTplId(Number(e.target.value))}
                 >
                   {templates.map((t) => (
                     <option key={t.id} value={t.id}>
@@ -744,104 +988,121 @@ export const LibraryPage: React.FC = () => {
                     </option>
                   ))}
                 </select>
-                <select
-                  className="select"
-                  value={builderCatFilter}
-                  onChange={(e) => setBuilderCatFilter(e.target.value)}
-                >
-                  <option value="">-- Tất cả danh mục --</option>
-                  {(builderSourceDetail?.categories || []).map((c: any) => (
-                    <option key={c.id} value={String(c.id)}>
-                      {c.stt} — {c.name}
-                    </option>
-                  ))}
-                </select>
+                <input
+                  className="input"
+                  placeholder="Tìm nhanh nguồn .audit..."
+                  value={builderSearch}
+                  onChange={(e) => setBuilderSearch(e.target.value)}
+                />
               </div>
 
-              <input
-                className="input"
-                placeholder="Tìm nhanh trong nguồn .audit..."
-                value={builderSearch}
-                onChange={(e) => setBuilderSearch(e.target.value)}
-              />
-
-              <div className="text-muted">
-                Mẹo: Kéo-thả bất kỳ dòng testcase nào sang khung bên phải, hoặc tick chọn nhiều dòng rồi bấm "+ Thêm".
-              </div>
-
-              <div className="table-wrap" style={{ maxHeight: 520, overflowY: 'auto' }}>
-                <table>
-                  <thead>
-                    <tr>
-                      <th style={{ width: 34 }}>
-                        <input
-                          type="checkbox"
-                          onChange={(e) =>
-                            setBuilderCheckedSourceIds(
-                              e.target.checked ? filteredSourceTcs.map((x: any) => x.id) : []
-                            )
-                          }
-                        />
-                      </th>
-                      <th style={{ width: 80 }}>STT</th>
-                      <th>Tiêu đề nguồn</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredSourceTcs.map((tc: any) => (
-                      <tr
-                        key={tc.id}
+              <div className="tree-list" style={{ maxHeight: 580, overflowY: 'auto' }}>
+                {builderSourceTree.map((cat: any) => {
+                  const isOpen = Boolean(expandedSrcCats[cat.id]);
+                  return (
+                    <div key={cat.id}>
+                      <div
+                        className="tree-cat-row"
                         draggable
                         onDragStart={(e) => {
-                          e.dataTransfer.setData('application/x-va-source-ids', JSON.stringify([tc.id]));
+                          e.dataTransfer.setData('application/x-va-source-cat', String(cat.id));
                         }}
-                        style={{ cursor: 'grab' }}
+                        onClick={() => setExpandedSrcCats((p) => ({ ...p, [cat.id]: !p[cat.id] }))}
                       >
-                        <td>
-                          <input
-                            type="checkbox"
-                            checked={builderCheckedSourceIds.includes(tc.id)}
-                            onChange={(e) =>
-                              setBuilderCheckedSourceIds((prev) =>
-                                e.target.checked ? [...prev, tc.id] : prev.filter((x) => x !== tc.id)
-                              )
-                            }
-                          />
-                        </td>
-                        <td>
-                          <strong>{tc.stt}</strong>
-                        </td>
-                        <td>{tc.title}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                        <div className="flex items-center gap-2" style={{ minWidth: 0 }}>
+                          <IconGripVertical size={14} />
+                          {isOpen ? <IconChevronDown /> : <IconChevronRight />}
+                          <span className="mono" style={{ fontWeight: 600 }}>{cat.stt}</span>
+                          <strong style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {cat.name}
+                          </strong>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="badge badge-neutral">{cat.items.length}</span>
+                          <Tooltip content="Thêm toàn bộ Category này sang phải">
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-icon"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                addSourcePayloadToCustom({ template_category_id: cat.id });
+                              }}
+                            >
+                              <IconPlus size={13} />
+                            </button>
+                          </Tooltip>
+                        </div>
+                      </div>
+
+                      {isOpen &&
+                        cat.items.map((tc: any) => (
+                          <div
+                            key={tc.id}
+                            className="tree-tc-row"
+                            draggable
+                            onDragStart={(e) => {
+                              e.dataTransfer.setData('application/x-va-source-ids', JSON.stringify([tc.id]));
+                            }}
+                            style={{ cursor: 'grab' }}
+                          >
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={builderCheckedSourceIds.includes(tc.id)}
+                                onChange={(e) =>
+                                  setBuilderCheckedSourceIds((prev) =>
+                                    e.target.checked ? [...prev, tc.id] : prev.filter((x) => x !== tc.id)
+                                  )
+                                }
+                              />
+                              <span className="mono" style={{ fontWeight: 600 }}>{tc.stt}</span>
+                            </div>
+                            <Tooltip content={(tc.description_vi || tc.description || tc.title).slice(0, 180)}>
+                              <span style={{ fontSize: 13 }}>{tc.title_vi || tc.title}</span>
+                            </Tooltip>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-icon btn-ghost"
+                              onClick={() => addSourcePayloadToCustom({ template_testcase_ids: [tc.id] })}
+                              title="Thêm sang phải"
+                            >
+                              <IconPlus size={13} />
+                            </button>
+                          </div>
+                        ))}
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
-            {/* RIGHT PANE: Custom Checklist Target Dropzone */}
+            {/* RIGHT PANE: Custom Checklist 2-Level Tree Dropzone */}
             <div
-              className="card flex-col gap-3"
-              style={{
-                border: dropActive ? '2px dashed var(--accent)' : undefined,
-                background: dropActive ? 'var(--accent-soft)' : undefined,
-              }}
+              className={`card flex-col gap-3 ${dropActive ? 'drop-target-active' : ''}`}
               onDragOver={(e) => {
-                if (e.dataTransfer.types.includes('application/x-va-source-ids')) {
+                if (
+                  e.dataTransfer.types.includes('application/x-va-source-ids') ||
+                  e.dataTransfer.types.includes('application/x-va-source-cat')
+                ) {
                   e.preventDefault();
                   setDropActive(true);
                 }
               }}
               onDragLeave={() => setDropActive(false)}
-              onDrop={handleDropToCustom}
+              onDrop={(e) => handleDropToCustom(e, null)}
             >
-              <div className="flex items-center justify-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <div className="flex items-center justify-between gap-2" style={{ flexWrap: 'wrap' }}>
                 <h3>
-                  2. Danh sách Custom ({customDetail?.testcases?.length || 0} mục)
+                  2. Custom Tree ({customDetail?.categories?.length || 0} nhóm ·{' '}
+                  {customDetail?.testcases?.length || 0} mục)
                 </h3>
-                <div className="flex gap-2">
-                  <button className="btn btn-sm" onClick={() => setManualOpen(true)} disabled={!customDetail}>
-                    + Thêm thủ công
+                <div className="flex gap-2" style={{ flexWrap: 'wrap' }}>
+                  <button
+                    className="btn btn-sm"
+                    disabled={!customDetail}
+                    onClick={() => setCustomEditorState({ open: true, isCreate: true, tc: {} })}
+                  >
+                    <IconPlus size={13} /> Thêm Testcase
                   </button>
                   <button
                     className="btn btn-sm"
@@ -850,91 +1111,169 @@ export const LibraryPage: React.FC = () => {
                   >
                     Gộp ({selectedMergeIds.length})
                   </button>
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => toggleAllCats(customDetail?.categories || [], setExpandedCustomCats, true)}
+                  >
+                    Mở hết
+                  </button>
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => toggleAllCats(customDetail?.categories || [], setExpandedCustomCats, false)}
+                  >
+                    Gọn
+                  </button>
                 </div>
               </div>
 
+              {customDetail && (
+                <form onSubmit={handleCreateCustomCat} className="flex items-center gap-2">
+                  <input
+                    className="input input-sm"
+                    placeholder="Tên Category mới (VD: 1. Quản lý tài khoản)..."
+                    value={newCatName}
+                    onChange={(e) => setNewCatName(e.target.value)}
+                  />
+                  <button className="btn btn-sm" disabled={!newCatName.trim()}>
+                    <IconPlus size={13} /> Thêm Category
+                  </button>
+                </form>
+              )}
+
               {customDetail ? (
-                <div className="table-wrap" style={{ maxHeight: 560, overflowY: 'auto' }}>
-                  <table>
-                    <thead>
-                      <tr>
-                        <th style={{ width: 34 }}></th>
-                        <th style={{ width: 58 }}>STT</th>
-                        <th>Tiêu đề &amp; Nguồn</th>
-                        <th style={{ width: 120 }}>Thao tác</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {customDetail.testcases.map((tc: any, idx: number) => (
-                        <tr
-                          key={tc.id}
-                          draggable
-                          onDragStart={() => setDragReorderIdx(idx)}
-                          onDragOver={(e) => e.preventDefault()}
-                          onDrop={() => handleDropReorder(idx)}
-                          style={{ cursor: 'grab' }}
+                <div className="tree-list" style={{ maxHeight: 540, overflowY: 'auto' }}>
+                  {customTree.map((cat: any) => {
+                    const isOpen = Boolean(expandedCustomCats[cat.id]);
+                    return (
+                      <div key={cat.id}>
+                        <div
+                          className={`tree-cat-row ${dropOverCatId === cat.id ? 'drag-over' : ''}`}
+                          onDragOver={(e) => {
+                            if (
+                              e.dataTransfer.types.includes('application/x-va-source-ids') ||
+                              e.dataTransfer.types.includes('application/x-va-source-cat')
+                            ) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setDropOverCatId(cat.id);
+                            }
+                          }}
+                          onDragLeave={() => setDropOverCatId(null)}
+                          onDrop={(e) => handleDropToCustom(e, cat.id)}
+                          onClick={() => setExpandedCustomCats((p) => ({ ...p, [cat.id]: !p[cat.id] }))}
                         >
-                          <td>
-                            <input
-                              type="checkbox"
-                              checked={selectedMergeIds.includes(tc.id)}
-                              onChange={(e) =>
-                                setSelectedMergeIds((prev) =>
-                                  e.target.checked ? [...prev, tc.id] : prev.filter((x) => x !== tc.id)
-                                )
-                              }
-                            />
-                          </td>
-                          <td>
-                            <strong>{tc.stt}</strong>
-                          </td>
-                          <td>
-                            <div>{tc.title}</div>
-                            <div className="mt-2">
-                              {(tc.mapped_template_stts || []).map((s: string) => (
-                                <span key={s} className="badge badge-info" style={{ marginRight: 4 }}>
-                                  {s}
-                                </span>
-                              ))}
-                            </div>
-                          </td>
-                          <td>
-                            <div className="flex gap-2">
-                              <button
-                                className="btn btn-sm"
-                                onClick={() => {
-                                  setEditCustomTc(tc);
-                                  setEditCustomForm({
-                                    title: tc.title || '',
-                                    description: tc.description || '',
-                                    solution: tc.solution || '',
-                                    is_manual: Boolean(tc.is_manual),
-                                    script_content: '',
-                                  });
+                          <div className="flex items-center gap-2" style={{ flex: 1, minWidth: 0 }}>
+                            {isOpen ? <IconChevronDown /> : <IconChevronRight />}
+                            <span className="mono" style={{ fontWeight: 600 }}>{cat.stt}</span>
+                            {renamingCatId === cat.id ? (
+                              <input
+                                className="input input-sm"
+                                style={{ maxWidth: 260 }}
+                                value={renamingCatValue}
+                                onClick={(e) => e.stopPropagation()}
+                                onChange={(e) => setRenamingCatValue(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleRenameCustomCat(cat.id);
+                                  }
                                 }}
-                              >
-                                Sửa
-                              </button>
-                              <button
-                                className="btn btn-sm"
-                                onClick={() => handleDeleteCustomItem(tc.id)}
-                                title="Xóa"
-                              >
-                                <IconTrash size={14} />
-                              </button>
+                                onBlur={() => handleRenameCustomCat(cat.id)}
+                                autoFocus
+                              />
+                            ) : (
+                              <strong style={{ fontSize: 13.5 }}>{cat.name}</strong>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                            <span className="badge badge-neutral">{cat.items.length} mục</span>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-icon btn-ghost"
+                              onClick={() => {
+                                setRenamingCatId(cat.id);
+                                setRenamingCatValue(cat.name);
+                              }}
+                              title="Đổi tên Category"
+                            >
+                              <IconEdit size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-icon btn-ghost"
+                              onClick={() => handleDeleteCustomCat(cat.id)}
+                              title="Xóa Category"
+                            >
+                              <IconTrash size={13} />
+                            </button>
+                          </div>
+                        </div>
+
+                        {isOpen &&
+                          cat.items.map((tc: any) => (
+                            <div
+                              key={tc.id}
+                              className="tree-tc-row"
+                              draggable
+                              onDragStart={() => setDragReorderIdx(tc.id)}
+                              onDragOver={(e) => e.preventDefault()}
+                              onDrop={() => handleDropReorder(tc.id)}
+                              style={{ cursor: 'grab' }}
+                            >
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={selectedMergeIds.includes(tc.id)}
+                                  onChange={(e) =>
+                                    setSelectedMergeIds((prev) =>
+                                      e.target.checked ? [...prev, tc.id] : prev.filter((x) => x !== tc.id)
+                                    )
+                                  }
+                                />
+                                <span className="mono" style={{ fontWeight: 600, minWidth: 42 }}>
+                                  {tc.stt}
+                                </span>
+                              </div>
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ fontWeight: 500 }}>{tc.title_vi || tc.title}</div>
+                                <div className="flex items-center gap-2 mt-2" style={{ flexWrap: 'wrap' }}>
+                                  {tc.cis_mapping_id && (
+                                    <span className="badge badge-info mono">CIS {tc.cis_mapping_id}</span>
+                                  )}
+                                  {(tc.mapped_template_stts || []).map((s: string) => (
+                                    <span key={s} className="badge badge-neutral mono">
+                                      {s}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  onClick={() => setCustomEditorState({ open: true, isCreate: false, tc })}
+                                >
+                                  <IconEdit size={13} /> Sửa
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-icon"
+                                  onClick={() => handleDeleteCustomItem(tc.id)}
+                                  title="Xóa testcase"
+                                >
+                                  <IconTrash size={13} />
+                                </button>
+                              </div>
                             </div>
-                          </td>
-                        </tr>
-                      ))}
-                      {customDetail.testcases.length === 0 && (
-                        <tr>
-                          <td colSpan={4} className="text-muted" style={{ textAlign: 'center', padding: 32 }}>
-                            Kéo-thả testcase từ cột bên trái vào đây hoặc bấm "+ Thêm thủ công".
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
+                          ))}
+                      </div>
+                    );
+                  })}
+                  {(customDetail.testcases || []).length === 0 && (
+                    <div className="text-muted" style={{ textAlign: 'center', padding: 28 }}>
+                      Kéo-thả Category hoặc Testcase từ cột trái vào đây, hoặc bấm "+ Thêm Testcase".
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="text-muted">Chọn hoặc tạo mới Custom Checklist để bắt đầu.</div>
@@ -950,7 +1289,7 @@ export const LibraryPage: React.FC = () => {
           <div>
             <label className="form-label">Mã Checklist *</label>
             <input
-              className="input"
+              className="input mono"
               required
               value={customForm.code}
               onChange={(e) => setCustomForm({ ...customForm, code: e.target.value })}
@@ -967,7 +1306,7 @@ export const LibraryPage: React.FC = () => {
             />
           </div>
           <div>
-            <label className="form-label">Nhân bản từ Template (hoặc để trống để kéo-thả từng mục)</label>
+            <label className="form-label">Nhân bản từ Template (hoặc để trống để kéo-thả từng Category)</label>
             <select
               className="select"
               value={customForm.template_id}
@@ -992,150 +1331,37 @@ export const LibraryPage: React.FC = () => {
               <option value="PRIVATE">PRIVATE (Cá nhân)</option>
             </select>
           </div>
-          <button className="btn btn-primary mt-2">Tạo Checklist</button>
-        </form>
-      </SideDrawer>
-
-      <SideDrawer
-        open={Boolean(editCustomTc)}
-        title={editCustomTc ? `Sửa Testcase #${editCustomTc.stt}` : ''}
-        onClose={() => setEditCustomTc(null)}
-      >
-        <div className="flex-col gap-3">
-          <div>
-            <label className="form-label">Tiêu đề</label>
-            <input
-              className="input"
-              value={editCustomForm.title}
-              onChange={(e) => setEditCustomForm({ ...editCustomForm, title: e.target.value })}
-            />
-          </div>
-          <div>
-            <label className="form-label">Mô tả</label>
-            <textarea
-              className="textarea"
-              rows={3}
-              value={editCustomForm.description}
-              onChange={(e) => setEditCustomForm({ ...editCustomForm, description: e.target.value })}
-            />
-          </div>
-          <div>
-            <label className="form-label">Khuyến nghị</label>
-            <textarea
-              className="textarea"
-              rows={3}
-              value={editCustomForm.solution}
-              onChange={(e) => setEditCustomForm({ ...editCustomForm, solution: e.target.value })}
-            />
-          </div>
-          <div>
-            <label className="form-label">Cập nhật Sub-Script tùy chỉnh (tùy chọn)</label>
-            <textarea
-              className="textarea"
-              rows={5}
-              placeholder="Dán mã nguồn PowerShell / Bash mới nếu muốn ghi đè..."
-              value={editCustomForm.script_content}
-              onChange={(e) => setEditCustomForm({ ...editCustomForm, script_content: e.target.value })}
-            />
-          </div>
-          <button className="btn btn-primary" onClick={saveEditCustomItem}>
-            <IconCheck /> Lưu thay đổi
+          <button className="btn btn-primary mt-2">
+            <IconCheck size={15} /> Tạo Checklist
           </button>
-        </div>
-      </SideDrawer>
-
-      <SideDrawer open={manualOpen} title="Thêm Testcase Thủ Công" onClose={() => setManualOpen(false)}>
-        <form onSubmit={saveManualItem} className="flex-col gap-3">
-          <div>
-            <label className="form-label">Tiêu đề *</label>
-            <input
-              className="input"
-              required
-              value={manualForm.title}
-              onChange={(e) => setManualForm({ ...manualForm, title: e.target.value })}
-            />
-          </div>
-          <div>
-            <label className="form-label">Mô tả</label>
-            <textarea
-              className="textarea"
-              rows={3}
-              value={manualForm.description}
-              onChange={(e) => setManualForm({ ...manualForm, description: e.target.value })}
-            />
-          </div>
-          <div>
-            <label className="form-label">Khuyến nghị</label>
-            <textarea
-              className="textarea"
-              rows={3}
-              value={manualForm.solution}
-              onChange={(e) => setManualForm({ ...manualForm, solution: e.target.value })}
-            />
-          </div>
-          <button className="btn btn-primary">Thêm vào Custom Checklist</button>
         </form>
       </SideDrawer>
 
-      <SideDrawer
-        open={Boolean(activeTc)}
-        title={activeTc ? `Testcase ${activeTc.stt}` : ''}
-        onClose={() => setActiveTc(null)}
-      >
-        {activeTc && (
-          <div className="flex-col gap-4">
-            <div>
-              <strong>{activeTc.title}</strong>
-              <p className="page-desc">{activeTc.description}</p>
-            </div>
-            <div className="grid-2">
-              <div>
-                <span className="form-label">Expected</span>
-                <div className="code-block">{activeTc.expected_value || '(none)'}</div>
-              </div>
-              <div>
-                <span className="form-label">Policy / Tech Key</span>
-                <div className="code-block">{activeTc.policy_key || activeTc.tech_key || '(none)'}</div>
-              </div>
-            </div>
+      <TestcaseEditorDrawer
+        open={Boolean(activeTplTc)}
+        mode="template"
+        title={activeTplTc ? `Testcase ${activeTplTc.stt}` : ''}
+        categories={detail?.categories || []}
+        initialData={activeTplTc}
+        readOnly={!isAdmin}
+        scriptPreview={tcScript}
+        onClose={() => setActiveTplTc(null)}
+        onSave={handleSaveTplTestcase}
+      />
 
-            <div className="card flex-col gap-3">
-              <h3>Bản dịch tiếng Việt (Song song)</h3>
-              <input
-                className="input"
-                placeholder="Tiêu đề tiếng Việt"
-                value={trForm.title_vi}
-                onChange={(e) => setTrForm({ ...trForm, title_vi: e.target.value })}
-              />
-              <textarea
-                className="textarea"
-                rows={2}
-                placeholder="Mô tả tiếng Việt"
-                value={trForm.description_vi}
-                onChange={(e) => setTrForm({ ...trForm, description_vi: e.target.value })}
-              />
-              <textarea
-                className="textarea"
-                rows={2}
-                placeholder="Khuyến nghị khắc phục tiếng Việt"
-                value={trForm.solution_vi}
-                onChange={(e) => setTrForm({ ...trForm, solution_vi: e.target.value })}
-              />
-              <button className="btn btn-primary btn-sm" onClick={saveTranslation}>
-                <IconCheck /> Lưu bản dịch
-              </button>
-            </div>
-
-            <div>
-              <div className="flex items-center gap-2 mb-2">
-                <IconCode />
-                <strong>Module Sub-Script ({activeTc.script_path})</strong>
-              </div>
-              <pre className="code-block">{tcScript}</pre>
-            </div>
-          </div>
-        )}
-      </SideDrawer>
+      <TestcaseEditorDrawer
+        open={customEditorState.open}
+        mode="custom"
+        title={
+          customEditorState.isCreate
+            ? 'Thêm Testcase Custom Mới'
+            : `Sửa Testcase #${customEditorState.tc?.stt || ''}`
+        }
+        categories={customDetail?.categories || []}
+        initialData={customEditorState.tc}
+        onClose={() => setCustomEditorState({ open: false, isCreate: false, tc: null })}
+        onSave={handleSaveCustomItem}
+      />
     </div>
   );
 };

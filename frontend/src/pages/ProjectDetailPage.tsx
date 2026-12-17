@@ -1,11 +1,21 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { apiRequest, downloadFile, getToken } from '../services/api';
 import { useToast } from '../components/ToastContext';
 import { useDebounce } from '../hooks/useDebounce';
 import { SideDrawer } from '../components/SideDrawer';
 import { FileDropzone } from '../components/FileDropzone';
-import { IconUpload, IconDownload, IconCheck, IconShield, IconSparkles } from '../components/SvgIcons';
+import { ProjectMasterTab } from '../components/ProjectMasterTab';
+import { InfoTip } from '../components/Tooltip';
+import {
+  IconUpload,
+  IconDownload,
+  IconCheck,
+  IconShield,
+  IconSparkles,
+  IconChevronDown,
+  IconChevronRight,
+} from '../components/SvgIcons';
 
 const STATUS_META: Record<string, { css: string; label: string }> = {
   PASSED: { css: 'status-PASSED', label: 'Đạt' },
@@ -48,7 +58,9 @@ export const ProjectDetailPage: React.FC = () => {
     title: '',
     content: '',
   });
-  const [activeTab, setActiveTab] = useState<'audit' | 'va' | 'hosts' | 'ai' | 'reports'>('audit');
+  const [activeTab, setActiveTab] = useState<'master' | 'audit' | 'va' | 'hosts' | 'ai' | 'reports'>('master');
+  const [auditTreeView, setAuditTreeView] = useState(true);
+  const [expandedAuditGroups, setExpandedAuditGroups] = useState<Record<string, boolean>>({});
 
   // AI & Mask state
   const [execSummary, setExecSummary] = useState('');
@@ -361,11 +373,29 @@ export const ProjectDetailPage: React.FC = () => {
     }
   };
 
-  if (!overview) return <div>Đang tải dự án...</div>;
-  const summary = auditData?.summary || overview.audit_summary;
+  const summary = auditData?.summary || overview?.audit_summary;
   const allRows = auditData?.results || [];
   const totalPages = Math.max(1, Math.ceil(allRows.length / PAGE_SIZE));
   const pagedRows = allRows.slice((auditPage - 1) * PAGE_SIZE, auditPage * PAGE_SIZE);
+
+  const auditGroups = useMemo(() => {
+    const groups = new Map<string, any[]>();
+    for (const r of allRows) {
+      const top = String(r.stt || 'Khác').split('.')[0] || 'Khác';
+      if (!groups.has(top)) groups.set(top, []);
+      groups.get(top)!.push(r);
+    }
+    return Array.from(groups.entries()).map(([prefix, items]) => ({
+      prefix,
+      label: prefix === 'Khác' ? 'Khác' : `Nhóm ${prefix}.x`,
+      items,
+      passed: items.filter((x) => x.status === 'PASSED').length,
+      failed: items.filter((x) => x.status === 'FAILED' || x.status === 'ERROR').length,
+      review: items.filter((x) => x.status === 'WARNING' || x.status === 'CAUTION').length,
+    }));
+  }, [allRows]);
+
+  if (!overview) return <div>Đang tải dự án...</div>;
 
   return (
     <div className="flex-col gap-4">
@@ -441,6 +471,9 @@ export const ProjectDetailPage: React.FC = () => {
       </div>
 
       <div className="flex gap-2" style={{ flexWrap: 'wrap' }}>
+        <button className={`btn ${activeTab === 'master' ? 'btn-primary' : ''}`} onClick={() => setActiveTab('master')}>
+          Thông tin chung &amp; Tài sản (Master)
+        </button>
         <button className={`btn ${activeTab === 'audit' ? 'btn-primary' : ''}`} onClick={() => setActiveTab('audit')}>
           Rà soát Audit ({allRows.length})
         </button>
@@ -448,7 +481,7 @@ export const ProjectDetailPage: React.FC = () => {
           Nhóm lỗ hổng VA ({overview.va_groups.length})
         </button>
         <button className={`btn ${activeTab === 'hosts' ? 'btn-primary' : ''}`} onClick={() => setActiveTab('hosts')}>
-          Thiết bị ({overview.hosts.length})
+          Thiết bị Scan ({overview.hosts.length})
         </button>
         <button className={`btn ${activeTab === 'ai' ? 'btn-primary' : ''}`} onClick={() => setActiveTab('ai')}>
           Mask / Leak Check &amp; AI
@@ -458,13 +491,17 @@ export const ProjectDetailPage: React.FC = () => {
         </button>
       </div>
 
+      {activeTab === 'master' && id && (
+        <ProjectMasterTab projectId={id} onChanged={() => loadAll().catch(() => {})} />
+      )}
+
       {activeTab === 'audit' && (
         <div className="card flex-col gap-3">
           <div className="flex items-center justify-between" style={{ flexWrap: 'wrap', gap: 10 }}>
-            <div className="flex items-center gap-2" style={{ flex: 1, minWidth: 280 }}>
+            <div className="flex items-center gap-2" style={{ flex: 1, minWidth: 280, flexWrap: 'wrap' }}>
               <input
                 className="input"
-                style={{ maxWidth: 340 }}
+                style={{ maxWidth: 300 }}
                 placeholder="Tìm STT, tiêu đề, ghi chú..."
                 value={auditSearch}
                 onChange={(e) => {
@@ -479,8 +516,31 @@ export const ProjectDetailPage: React.FC = () => {
                   setAuditPage(1);
                 }}
               >
-                Lọc nhanh: Cần duyệt (Warning/Error/Caution)
+                Cần duyệt (Warning/Error/Caution)
               </button>
+              <button
+                className={`btn btn-sm ${auditTreeView ? 'btn-primary' : ''}`}
+                onClick={() => setAuditTreeView(!auditTreeView)}
+              >
+                {auditTreeView ? 'Chế độ Cây 2 cấp' : 'Chế độ Bảng phẳng'}
+              </button>
+              {auditTreeView && (
+                <>
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => {
+                      const next: Record<string, boolean> = {};
+                      auditGroups.forEach((g) => (next[g.prefix] = true));
+                      setExpandedAuditGroups(next);
+                    }}
+                  >
+                    Mở tất cả
+                  </button>
+                  <button className="btn btn-sm" onClick={() => setExpandedAuditGroups({})}>
+                    Thu gọn
+                  </button>
+                </>
+              )}
             </div>
             {selectedIds.length > 0 && (
               <div className="flex items-center gap-2">
@@ -498,6 +558,117 @@ export const ProjectDetailPage: React.FC = () => {
             )}
           </div>
 
+          {auditTreeView ? (
+            <div className="tree-list">
+              {auditGroups.map((grp) => {
+                const isOpen = expandedAuditGroups[grp.prefix] ?? (auditGroups.length <= 2 || Boolean(debouncedAuditSearch.trim()));
+                return (
+                  <div key={grp.prefix}>
+                    <div
+                      className="tree-cat-row"
+                      onClick={() =>
+                        setExpandedAuditGroups((p) => ({ ...p, [grp.prefix]: !isOpen }))
+                      }
+                    >
+                      <div className="flex items-center gap-2">
+                        {isOpen ? <IconChevronDown /> : <IconChevronRight />}
+                        <strong className="mono">{grp.label}</strong>
+                        <span className="badge badge-neutral">{grp.items.length} mục</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="badge status-PASSED">Đạt: {grp.passed}</span>
+                        {grp.failed > 0 && <span className="badge status-FAILED">Lỗi: {grp.failed}</span>}
+                        {grp.review > 0 && <span className="badge status-WARNING">Duyệt: {grp.review}</span>}
+                      </div>
+                    </div>
+                    {isOpen && (
+                      <div className="table-wrap" style={{ border: 'none', borderRadius: 0 }}>
+                        <table>
+                          <tbody>
+                            {grp.items.map((r: any) => {
+                              const meta = STATUS_META[r.status] || STATUS_META.UNASSESSED;
+                              return (
+                                <tr key={r.id}>
+                                  <td style={{ width: 34 }}>
+                                    <input
+                                      type="checkbox"
+                                      checked={selectedIds.includes(r.id)}
+                                      onChange={(e) =>
+                                        setSelectedIds((p) =>
+                                          e.target.checked ? [...p, r.id] : p.filter((x) => x !== r.id)
+                                        )
+                                      }
+                                    />
+                                  </td>
+                                  <td className="mono" style={{ width: 130 }}>{r.ip || r.hostname}</td>
+                                  <td className="mono" style={{ width: 95 }}>
+                                    <strong>{r.stt}</strong>
+                                  </td>
+                                  <td>
+                                    <div>{r.title}</div>
+                                    {r.actual_summary_vi && <div className="text-muted">VI: {r.actual_summary_vi}</div>}
+                                    <div className="text-muted">
+                                      Auto: <span className="mono">{r.auto_status}</span>{' '}
+                                      {r.is_manual_override && <span className="badge badge-info">Đã chốt tay</span>}
+                                    </div>
+                                  </td>
+                                  <td style={{ width: 205 }}>
+                                    <select
+                                      className={`select select-sm ${meta.css}`}
+                                      style={{ fontWeight: 600 }}
+                                      value={r.status}
+                                      onChange={(e) => handleInlineStatusChange(r, e.target.value)}
+                                    >
+                                      {Object.keys(STATUS_META).map((k) => (
+                                        <option key={k} value={k}>
+                                          {k} ({STATUS_META[k].label})
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </td>
+                                  <td style={{ width: 200 }}>
+                                    {editingNoteId === r.id ? (
+                                      <div className="flex gap-2">
+                                        <input
+                                          className="input input-sm"
+                                          value={noteDraft}
+                                          onChange={(e) => setNoteDraft(e.target.value)}
+                                        />
+                                        <button className="btn btn-primary btn-sm" onClick={() => saveInlineNote(r)}>
+                                          Lưu
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <div
+                                        onClick={() => {
+                                          setEditingNoteId(r.id);
+                                          setNoteDraft(r.note || '');
+                                        }}
+                                        style={{ cursor: 'pointer', minHeight: 24 }}
+                                        title="Bấm để sửa ghi chú"
+                                      >
+                                        {r.note || <span className="text-muted">+ Thêm ghi chú</span>}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td style={{ width: 95 }}>
+                                    <button className="btn btn-sm" onClick={() => openEvidence(r)}>
+                                      Xem raw
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+          <>
           <div className="table-wrap">
             <table>
               <thead>
@@ -610,6 +781,8 @@ export const ProjectDetailPage: React.FC = () => {
               </div>
             </div>
           )}
+          </>
+          )}
         </div>
       )}
 
@@ -650,7 +823,7 @@ export const ProjectDetailPage: React.FC = () => {
                       <span className="badge badge-neutral">M:{g.count_med}</span>{' '}
                       <span className="badge badge-success">L:{g.count_low}</span>
                     </td>
-                    <td>{g.max_cvss}</td>
+                    <td className="mono">{g.max_cvss}</td>
                     <td>
                       {g.is_verified ? (
                         <span className="badge badge-success">Đã duyệt Cache</span>
@@ -674,6 +847,7 @@ export const ProjectDetailPage: React.FC = () => {
             <table>
               <thead>
                 <tr>
+                  <th>Asset_ID</th>
                   <th>Hostname</th>
                   <th>IP</th>
                   <th>OS</th>
@@ -684,10 +858,11 @@ export const ProjectDetailPage: React.FC = () => {
               <tbody>
                 {overview.hosts.map((h: any) => (
                   <tr key={h.id}>
+                    <td className="mono">{h.asset_id || '—'}</td>
                     <td>
                       <strong>{h.hostname}</strong>
                     </td>
-                    <td>{h.ip}</td>
+                    <td className="mono">{h.ip}</td>
                     <td>
                       {h.os_raw} <span className="badge badge-neutral">{h.os_family}</span>
                     </td>
@@ -957,10 +1132,10 @@ export const ProjectDetailPage: React.FC = () => {
           </div>
 
           <form onSubmit={handleReverseSync} className="card flex-col gap-3">
-            <h3>Đồng bộ Ngược từ File .docx / .xlsx Đã Sửa Tay</h3>
-            <p className="page-desc">
-              Tải lên file .docx hoặc .xlsx đã chỉnh sửa trạng thái Audit ngoài Word/Excel — hệ thống tự tính lại Tỉ lệ Đạt chuẩn và giữ nguyên nhận xét thủ công.
-            </p>
+            <div className="flex items-center gap-2">
+              <h3>Đồng bộ Ngược từ File .docx / .xlsx</h3>
+              <InfoTip text="Tải lên file .docx hoặc .xlsx đã chỉnh sửa trạng thái Audit ngoài Word/Excel — hệ thống tự tính lại Tỉ lệ Đạt và giữ nguyên nhận xét thủ công." />
+            </div>
             <FileDropzone
               label="Chọn file .docx hoặc .xlsx đã chỉnh sửa"
               accept=".docx,.xlsx"

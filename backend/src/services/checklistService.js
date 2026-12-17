@@ -144,9 +144,9 @@ export async function createTemplateFromFiles({
         await client.query(
           `INSERT INTO template_testcases
            (template_id, category_id, stt, title, description, rationale, impact, solution,
-            check_type, command_or_condition, expected_value, reference, is_manual,
-            extra_fields, script_path, policy_key, tech_key, sort_order)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,$18)`,
+            check_type, command_or_condition, command_text, expected_value, reference, is_manual,
+            extra_fields, script_path, policy_key, tech_key, cis_mapping_id, standard_ref, sort_order)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17,$18,$19,$20,$21)`,
           [
             tpl.id,
             categoryId,
@@ -158,6 +158,7 @@ export async function createTemplateFromFiles({
             tc.solution,
             tc.check_type,
             tc.command_or_condition,
+            tc.command_or_condition || '',
             tc.expected_value,
             tc.reference,
             tc.is_manual,
@@ -165,6 +166,8 @@ export async function createTemplateFromFiles({
             scriptPath,
             tc.policy_key || '',
             tc.tech_key || '',
+            tc.stt || '',
+            standard || parsed.standard || 'CIS',
             tc.sort_order,
           ]
         );
@@ -206,6 +209,78 @@ export async function deleteTemplate(templateId) {
     throw createHttpError(404, 'Template not found', 'NOT_FOUND');
   }
   return { deleted: true, id: Number(templateId) };
+}
+
+export async function updateTemplateTestcase(templateId, testcaseId, payload, userId) {
+  const existing = await query(
+    'SELECT * FROM template_testcases WHERE id = $1 AND template_id = $2',
+    [testcaseId, templateId]
+  );
+  if (existing.rows.length === 0) {
+    throw createHttpError(404, 'Template testcase not found', 'NOT_FOUND');
+  }
+  const cur = existing.rows[0];
+  const nextCmd = payload.command_text ?? payload.command_or_condition ?? cur.command_text ?? cur.command_or_condition;
+
+  await query(
+    `UPDATE template_testcases
+     SET stt = $1, category_id = $2, title = $3, description = $4, rationale = $5,
+         impact = $6, solution = $7, check_type = $8, command_or_condition = $9,
+         command_text = $10, expected_value = $11, reference = $12, is_manual = $13,
+         cis_mapping_id = $14, standard_ref = $15, note = $16
+     WHERE id = $17 AND template_id = $18`,
+    [
+      payload.stt ?? cur.stt,
+      payload.category_id !== undefined ? Number(payload.category_id) : cur.category_id,
+      payload.title ?? cur.title,
+      payload.description ?? cur.description,
+      payload.rationale ?? cur.rationale,
+      payload.impact ?? cur.impact,
+      payload.solution ?? cur.solution,
+      payload.check_type ?? cur.check_type,
+      nextCmd,
+      nextCmd,
+      payload.expected_value ?? cur.expected_value,
+      payload.reference ?? cur.reference,
+      payload.is_manual !== undefined ? Boolean(payload.is_manual) : cur.is_manual,
+      payload.cis_mapping_id ?? cur.cis_mapping_id,
+      payload.standard_ref ?? cur.standard_ref,
+      payload.note ?? cur.note,
+      testcaseId,
+      templateId,
+    ]
+  );
+
+  if (
+    payload.title_vi !== undefined ||
+    payload.description_vi !== undefined ||
+    payload.impact_vi !== undefined ||
+    payload.solution_vi !== undefined ||
+    payload.rationale_vi !== undefined
+  ) {
+    await upsertTestcaseTranslation(testcaseId, payload, userId);
+  }
+
+  const refreshed = await query(
+    `SELECT tc.*, tr.title_vi, tr.description_vi, tr.rationale_vi, tr.impact_vi, tr.solution_vi,
+            tr.is_ai_generated, tr.is_verified, tr.version AS translation_version
+     FROM template_testcases tc
+     LEFT JOIN testcase_translations tr ON tr.testcase_id = tc.id AND tr.lang = 'vi'
+     WHERE tc.id = $1`,
+    [testcaseId]
+  );
+  return refreshed.rows[0];
+}
+
+export async function deleteTemplateTestcase(templateId, testcaseId) {
+  const res = await query(
+    'DELETE FROM template_testcases WHERE id = $1 AND template_id = $2 RETURNING id',
+    [testcaseId, templateId]
+  );
+  if (res.rows.length === 0) {
+    throw createHttpError(404, 'Template testcase not found', 'NOT_FOUND');
+  }
+  return { deleted: true, id: Number(testcaseId) };
 }
 
 export async function upsertTestcaseTranslation(testcaseId, payload, userId) {

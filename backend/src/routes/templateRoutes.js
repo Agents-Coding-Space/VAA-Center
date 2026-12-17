@@ -103,6 +103,8 @@ router.post('/:id/ai/cross-map-fallback', async (req, res, next) => {
   }
 });
 
+router.patch('/:id/testcases/:tcId', requireRole('ADMIN'), tplCtrl.updateTemplateTestcase);
+router.delete('/:id/testcases/:tcId', requireRole('ADMIN'), tplCtrl.deleteTemplateTestcase);
 router.patch('/testcases/:tcId/translation', tplCtrl.updateTranslation);
 router.get('/testcases/:tcId/script', tplCtrl.getScript);
 

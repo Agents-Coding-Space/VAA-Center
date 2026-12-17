@@ -33,76 +33,76 @@ export const LoginPage: React.FC = () => {
     <div className="login-split">
       <div className="login-brand">
         <div>
-          <img src={darkLogo} alt="NCS Logo" style={{ height: 48, marginBottom: 32 }} />
-          <h1 style={{ color: '#ffffff', fontSize: 32, lineHeight: 1.25, marginBottom: 14 }}>
+          <img src={darkLogo} alt="NCS Logo" style={{ height: 40, marginBottom: 28 }} />
+          <h1 style={{ color: '#FFFFFF', fontSize: 28, fontWeight: 600, letterSpacing: '-0.02em', marginBottom: 10 }}>
             VA-Audit Center
           </h1>
-          <p style={{ color: '#cbd5e1', fontSize: 16, maxWidth: 460, margin: 0 }}>
-            Nền tảng tập trung chuẩn hóa kiểm toán cấu hình CIS/TCVN, phân tích lỗ hổng Zero-Miss, ẩn danh AI 2 chiều và xuất báo cáo chuẩn doanh nghiệp NCS.
+          <p style={{ color: '#CBD5E1', fontSize: 14.5, maxWidth: 420, margin: 0, lineHeight: 1.55 }}>
+            Nền tảng tập trung chuẩn hóa kiểm toán cấu hình CIS/TCVN, quản lý Host Master và xuất báo cáo chuẩn NCS.
           </p>
         </div>
 
-        <div className="flex-col gap-3" style={{ maxWidth: 460 }}>
+        <div className="flex-col gap-3" style={{ maxWidth: 420 }}>
           {[
-            'Tự động hóa Master-Script & đóng gói bằng chứng SHA-256',
-            'Cổng Mask/Unmask 2 chiều & Leak Check bảo mật dữ liệu khách hàng',
-            'Xuất báo cáo Word chuẩn SAMPLE.docx, đồng bộ ngược & MCP Server 9 tools',
+            'Kiểm toán Read-Only & đóng gói bằng chứng SHA-256',
+            'Ẩn danh AI 2 chiều (Mask/Unmask) & kiểm tra rò rỉ dữ liệu',
+            'Đồng bộ 2 chiều Word SAMPLE.docx & Excel 6-sheet Master',
           ].map((item) => (
-            <div key={item} className="flex items-center gap-3" style={{ color: '#e2e8f0', fontSize: 14.5 }}>
+            <div key={item} className="flex items-center gap-3" style={{ color: '#E2E8F0', fontSize: 13.5 }}>
               <span
                 style={{
-                  width: 26,
-                  height: 26,
-                  borderRadius: 999,
-                  background: 'rgba(255,255,255,0.14)',
+                  width: 22,
+                  height: 22,
+                  borderRadius: 6,
+                  border: '1px solid rgba(255,255,255,0.22)',
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   flexShrink: 0,
                 }}
               >
-                <IconCheck size={15} />
+                <IconCheck size={13} />
               </span>
               <span>{item}</span>
             </div>
           ))}
         </div>
 
-        <div style={{ fontSize: 13, color: '#94a3b8' }}>
-          © 2026 NCS Cyber Security Operations · Enterprise Audit Platform
+        <div style={{ fontSize: 12.5, color: '#94A3B8' }}>
+          NCS Cyber Security Operations · Enterprise Audit Platform
         </div>
       </div>
 
       <div className="login-form-pane">
-        <div className="card" style={{ width: '100%', maxWidth: 460, padding: 34, boxShadow: 'var(--shadow-lg)' }}>
+        <div className="card" style={{ width: '100%', maxWidth: 440, padding: 32, boxShadow: 'var(--shadow-md)' }}>
           <div className="flex items-center justify-between mb-3">
-            <img src={logoSrc} alt="NCS Logo" style={{ height: 38 }} />
+            <img src={logoSrc} alt="NCS Logo" style={{ height: 32 }} />
             <button type="button" className="btn btn-sm" onClick={toggleTheme} title="Đổi giao diện Sáng/Tối">
               {theme === 'light' ? <IconMoon /> : <IconSun />}
               <span>{theme === 'light' ? 'Tối' : 'Sáng'}</span>
             </button>
           </div>
 
-          <h2 style={{ fontSize: 25, marginTop: 14 }}>Đăng nhập hệ thống</h2>
-          <p className="page-desc" style={{ marginBottom: 22 }}>
-            Sử dụng tài khoản nội bộ để truy cập không gian làm việc VA &amp; Audit
+          <h2 style={{ fontSize: 24, marginTop: 12 }}>Đăng nhập hệ thống</h2>
+          <p className="page-desc" style={{ marginBottom: 20 }}>
+            Tài khoản nội bộ NCS
           </p>
 
           {error && (
             <div
               className="badge badge-danger"
-              style={{ width: '100%', padding: '10px 14px', borderRadius: 8, marginBottom: 14, fontSize: 13.5 }}
+              style={{ width: '100%', padding: '9px 12px', borderRadius: 6, marginBottom: 14, fontSize: 13 }}
             >
               {error}
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="flex-col gap-4">
+          <form onSubmit={handleSubmit} className="flex-col gap-3">
             <div>
-              <label className="form-label">Tên đăng nhập</label>
+              <label className="form-label" style={{ fontSize: 14 }}>Tên đăng nhập</label>
               <input
                 className="input"
-                style={{ height: 44 }}
+                style={{ height: 42 }}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="admin hoặc member"
@@ -110,10 +110,10 @@ export const LoginPage: React.FC = () => {
               />
             </div>
             <div>
-              <label className="form-label">Mật khẩu</label>
+              <label className="form-label" style={{ fontSize: 14 }}>Mật khẩu</label>
               <input
                 className="input"
-                style={{ height: 44 }}
+                style={{ height: 42 }}
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -123,7 +123,7 @@ export const LoginPage: React.FC = () => {
             </div>
             <button
               className="btn btn-primary"
-              style={{ height: 44, fontSize: 15, fontWeight: 600, marginTop: 4 }}
+              style={{ height: 44, fontSize: 14.5, fontWeight: 600, marginTop: 6 }}
               disabled={submitting}
             >
               <IconShield />

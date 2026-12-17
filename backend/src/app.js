@@ -12,6 +12,7 @@ import aiRoutes from './routes/aiRoutes.js';
 import settingsRoutes from './routes/settingsRoutes.js';
 import knowledgeRoutes from './routes/knowledgeRoutes.js';
 import reportRoutes from './routes/reportRoutes.js';
+import masterRoutes from './routes/masterRoutes.js';
 import mcpRoutes from './routes/mcpRoutes.js';
 import jobRoutes from './routes/jobRoutes.js';
 import { handleMcpJsonRpc } from './mcp/mcpServer.js';
@@ -62,6 +63,7 @@ export function createApp() {
   app.use('/api/templates', templateRoutes);
   app.use('/api/custom-checklists', customRoutes);
   app.use('/api/projects', projectRoutes);
+  app.use('/api/projects', masterRoutes);
   app.use('/api/projects', maskRoutes);
   app.use('/api/projects', aiRoutes);
   app.use('/api/projects', reportRoutes);

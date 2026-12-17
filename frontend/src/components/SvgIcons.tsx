@@ -85,7 +85,7 @@ export const IconShield: React.FC<IconProps> = ({ size = 16 }) => (
   </svg>
 );
 
-export const IconClose: React.FC<IconProps> = ({ size = 18 }) => (
+export const IconClose: React.FC<IconProps> = ({ size = 16 }) => (
   <svg {...base(size)}>
     <line x1="18" y1="6" x2="6" y2="18" />
     <line x1="6" y1="6" x2="18" y2="18" />
@@ -139,5 +139,74 @@ export const IconSparkles: React.FC<IconProps> = ({ size = 16 }) => (
   <svg {...base(size)}>
     <path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8L12 3z" />
     <path d="M5 18l.8 1.8L7.6 20.6 5.8 21.4 5 23.2l-.8-1.8-1.8-.8 1.8-.8L5 18z" />
+  </svg>
+);
+
+export const IconChevronRight: React.FC<IconProps> = ({ size = 15 }) => (
+  <svg {...base(size)}>
+    <polyline points="9 18 15 12 9 6" />
+  </svg>
+);
+
+export const IconChevronDown: React.FC<IconProps> = ({ size = 15 }) => (
+  <svg {...base(size)}>
+    <polyline points="6 9 12 15 18 9" />
+  </svg>
+);
+
+export const IconPanelLeftClose: React.FC<IconProps> = ({ size = 16 }) => (
+  <svg {...base(size)}>
+    <rect x="3" y="3" width="18" height="18" rx="2" />
+    <line x1="9" y1="3" x2="9" y2="21" />
+    <polyline points="16 15 13 12 16 9" />
+  </svg>
+);
+
+export const IconPanelLeftOpen: React.FC<IconProps> = ({ size = 16 }) => (
+  <svg {...base(size)}>
+    <rect x="3" y="3" width="18" height="18" rx="2" />
+    <line x1="9" y1="3" x2="9" y2="21" />
+    <polyline points="13 9 16 12 13 15" />
+  </svg>
+);
+
+export const IconInfo: React.FC<IconProps> = ({ size = 14 }) => (
+  <svg {...base(size)}>
+    <circle cx="12" cy="12" r="10" />
+    <line x1="12" y1="16" x2="12" y2="12" />
+    <line x1="12" y1="8" x2="12.01" y2="8" />
+  </svg>
+);
+
+export const IconGripVertical: React.FC<IconProps> = ({ size = 15 }) => (
+  <svg {...base(size)}>
+    <circle cx="9" cy="6" r="1" fill="currentColor" />
+    <circle cx="15" cy="6" r="1" fill="currentColor" />
+    <circle cx="9" cy="12" r="1" fill="currentColor" />
+    <circle cx="15" cy="12" r="1" fill="currentColor" />
+    <circle cx="9" cy="18" r="1" fill="currentColor" />
+    <circle cx="15" cy="18" r="1" fill="currentColor" />
+  </svg>
+);
+
+export const IconEdit: React.FC<IconProps> = ({ size = 15 }) => (
+  <svg {...base(size)}>
+    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+  </svg>
+);
+
+export const IconClipboard: React.FC<IconProps> = ({ size = 16 }) => (
+  <svg {...base(size)}>
+    <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+    <rect x="8" y="2" width="8" height="4" rx="1" ry="1" />
+  </svg>
+);
+
+export const IconDatabase: React.FC<IconProps> = ({ size = 16 }) => (
+  <svg {...base(size)}>
+    <ellipse cx="12" cy="5" rx="9" ry="3" />
+    <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
+    <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
   </svg>
 );
