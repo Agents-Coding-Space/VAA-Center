@@ -37,9 +37,11 @@ export function parseJsonSafely(text) {
   }
 }
 
-async function callAiProvider(config, systemPrompt, userPrompt) {
+async function callAiProvider(config, systemPrompt, userPrompt, signal = null) {
   const { provider, endpoint_url, model_name, api_key } = config;
   const prov = String(provider || 'openai_compatible').toLowerCase();
+  const makeSignal = (ms) =>
+    signal ? AbortSignal.any([AbortSignal.timeout(ms), signal]) : AbortSignal.timeout(ms);
 
   if (prov === 'gemini') {
     const baseUrl =
@@ -48,7 +50,7 @@ async function callAiProvider(config, systemPrompt, userPrompt) {
     const url = baseUrl.includes('key=') ? baseUrl : `${baseUrl}?key=${encodeURIComponent(api_key)}`;
     const res = await fetch(url, {
       method: 'POST',
-      signal: AbortSignal.timeout(35000),
+      signal: makeSignal(35000),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
@@ -64,6 +66,7 @@ async function callAiProvider(config, systemPrompt, userPrompt) {
     const url = endpoint_url || 'https://api.anthropic.com/v1/messages';
     const res = await fetch(url, {
       method: 'POST',
+      signal: makeSignal(35000),
       headers: {
         'Content-Type': 'application/json',
         'x-api-key': api_key,
@@ -88,10 +91,11 @@ async function callAiProvider(config, systemPrompt, userPrompt) {
 
   let lastErr;
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (signal?.aborted) throw signal.reason || new Error('Aborted');
     try {
       const res = await fetch(url, {
         method: 'POST',
-        signal: AbortSignal.timeout(30000),
+        signal: makeSignal(30000),
         headers,
         body: JSON.stringify({
           model: model_name || 'gpt-4o-mini',
@@ -104,7 +108,7 @@ async function callAiProvider(config, systemPrompt, userPrompt) {
       });
       if (!res.ok) {
         const errTxt = await res.text();
-        if (attempt === 0 && (res.status === 429 || res.status >= 500)) {
+        if (attempt === 0 && !signal?.aborted && (res.status === 429 || res.status >= 500)) {
           await new Promise((r) => setTimeout(r, 1500));
           continue;
         }
@@ -114,6 +118,7 @@ async function callAiProvider(config, systemPrompt, userPrompt) {
       return json.choices?.[0]?.message?.content || '';
     } catch (err) {
       lastErr = err;
+      if (signal?.aborted) throw err;
       if (attempt === 0) {
         await new Promise((r) => setTimeout(r, 1500));
         continue;
@@ -163,7 +168,7 @@ export async function testAiConnection(userId, override = {}) {
   }
 }
 
-export async function executeMaskedAiCall({ projectId, userId, promptKey, systemOverride = '', payloadObj, providerPref = 'shared' }) {
+export async function executeMaskedAiCall({ projectId, userId, promptKey, systemOverride = '', payloadObj, providerPref = 'shared', signal = null }) {
   const aiCfg = await resolveAiConfigForUser(userId, providerPref);
   const sysPrompt = systemOverride || (await getPromptTemplate(promptKey));
 
@@ -182,7 +187,7 @@ export async function executeMaskedAiCall({ projectId, userId, promptKey, system
     }
   }
 
-  const rawAiText = await callAiProvider(aiCfg, sysPrompt, serialized);
+  const rawAiText = await callAiProvider(aiCfg, sysPrompt, serialized, signal);
   const unmaskedText = projectId ? await unmaskPayloadForProject(projectId, rawAiText) : rawAiText;
 
   return {
@@ -250,7 +255,7 @@ export async function buildAggregatedExecSummaryPayload(projectId) {
   };
 }
 
-export async function runTranslateVaJob({ projectId, userId, groupIds = [], force = false, providerPref = 'shared' }, setProgress = async () => {}) {
+export async function runTranslateVaJob({ projectId, userId, groupIds = [], force = false, providerPref = 'shared' }, setProgress = async () => {}, ctx = {}) {
   const gRes = await query(
     `SELECT * FROM project_va_groups WHERE project_id = $1 ${
       Array.isArray(groupIds) && groupIds.length > 0 ? 'AND id = ANY($2::int[])' : ''
@@ -265,12 +270,13 @@ export async function runTranslateVaJob({ projectId, userId, groupIds = [], forc
   const structuredPrompt = `${basePrompt}\nBAT BUOC tra ve JSON hop le (khong them van ban ngoai JSON) voi dung 4 khoa: {"title_vi": "...", "description_vi": "...", "impact_vi": "...", "solution_vi": "..."}.`;
 
   for (let i = 0; i < groups.length; i++) {
+    await ctx?.checkControl?.();
     const g = groups[i];
     const alreadyTranslated =
       g.is_verified || (g.impact_vi && g.impact_vi.trim().length > 0 && g.description_vi && g.description_vi.trim().length > 0 && /[\u00C0-\u1EF9]/.test(g.description_vi));
     if (!force && alreadyTranslated) {
       skipped++;
-      await setProgress(((i + 1) / Math.max(1, groups.length)) * 100);
+      await setProgress(((i + 1) / Math.max(1, groups.length)) * 100, `Đã xử lý ${i + 1}/${groups.length} nhóm VA`);
       continue;
     }
 
@@ -287,7 +293,9 @@ export async function runTranslateVaJob({ projectId, userId, groupIds = [], forc
         solution: g.solution_vi,
       },
       providerPref,
+      signal: ctx?.signal || null,
     });
+    await ctx?.checkControl?.();
 
     const parsed = parseJsonSafely(out.unmasked_response);
     const titleVi = parsed?.title_vi || g.title_vi;
@@ -303,12 +311,12 @@ export async function runTranslateVaJob({ projectId, userId, groupIds = [], forc
       [titleVi, descVi, impactVi, solVi, userId, g.id]
     );
     updated++;
-    await setProgress(((i + 1) / Math.max(1, groups.length)) * 100);
+    await setProgress(((i + 1) / Math.max(1, groups.length)) * 100, `Đã dịch ${i + 1}/${groups.length} nhóm VA`);
   }
   return { translated_groups: updated, skipped_groups: skipped, total: groups.length };
 }
 
-export async function runTranslateAuditJob({ projectId, userId, resultIds = [], force = false, providerPref = 'shared' }, setProgress = async () => {}) {
+export async function runTranslateAuditJob({ projectId, userId, resultIds = [], force = false, providerPref = 'shared' }, setProgress = async () => {}, ctx = {}) {
   const res = await query(
     `SELECT ar.id, ar.stt, ar.title, ar.status, ar.actual_value, ar.actual_summary_vi
      FROM project_audit_results ar
@@ -328,6 +336,7 @@ export async function runTranslateAuditJob({ projectId, userId, resultIds = [], 
 
   const batchSize = 5;
   for (let i = 0; i < targets.length; i += batchSize) {
+    await ctx?.checkControl?.();
     const batch = targets.slice(i, i + batchSize);
     const out = await executeMaskedAiCall({
       projectId,
@@ -344,7 +353,9 @@ export async function runTranslateAuditJob({ projectId, userId, resultIds = [], 
         actual_value: b.actual_value,
       })),
       providerPref,
+      signal: ctx?.signal || null,
     });
+    await ctx?.checkControl?.();
 
     const parsed = parseJsonSafely(out.unmasked_response);
     if (Array.isArray(parsed)) {
@@ -357,7 +368,6 @@ export async function runTranslateAuditJob({ projectId, userId, resultIds = [], 
         updated++;
       }
     } else {
-      // Single fallback when model returned plain text
       for (const b of batch) {
         await query(
           `UPDATE project_audit_results SET actual_summary_vi = $1, updated_by = $2, updated_at = NOW() WHERE id = $3`,
@@ -366,25 +376,32 @@ export async function runTranslateAuditJob({ projectId, userId, resultIds = [], 
         updated++;
       }
     }
-    await setProgress((Math.min(targets.length, i + batchSize) / Math.max(1, targets.length)) * 100);
+    await setProgress(
+      (Math.min(targets.length, i + batchSize) / Math.max(1, targets.length)) * 100,
+      `Đã dịch ${Math.min(targets.length, i + batchSize)}/${targets.length} dòng Audit`
+    );
   }
   return { translated_results: updated, skipped_results: skipped, total: res.rows.length };
 }
 
 export function registerAiJobHandlers() {
-  registerJobHandler('AI_EXEC_SUMMARY', async (job, setProgress) => {
+  registerJobHandler('AI_EXEC_SUMMARY', async (job, setProgress, ctx) => {
     const { projectId, userId, providerPref } = job.payload_json;
-    await setProgress(20);
+    await ctx?.checkControl?.();
+    await setProgress(20, 'Đang tổng hợp số liệu...');
     const statsPayload = await buildAggregatedExecSummaryPayload(projectId);
-    await setProgress(50);
+    await ctx?.checkControl?.();
+    await setProgress(50, 'Đang gọi AI tóm tắt...');
     const aiOut = await executeMaskedAiCall({
       projectId,
       userId,
       promptKey: 'exec_summary',
       payloadObj: statsPayload,
       providerPref,
+      signal: ctx?.signal || null,
     });
-    await setProgress(90);
+    await ctx?.checkControl?.();
+    await setProgress(90, 'Đang lưu kết quả...');
     await query(
       `UPDATE projects
        SET executive_summary_vi = $1, summary_synced_at = NOW(), updated_by = $2, updated_at = NOW(), version = version + 1
@@ -394,15 +411,15 @@ export function registerAiJobHandlers() {
     return { summary: aiOut.unmasked_response };
   });
 
-  registerJobHandler('AI_TRANSLATE_VA', async (job, setProgress) => {
-    return runTranslateVaJob(job.payload_json, setProgress);
+  registerJobHandler('AI_TRANSLATE_VA', async (job, setProgress, ctx) => {
+    return runTranslateVaJob(job.payload_json, setProgress, ctx);
   });
 
-  registerJobHandler('AI_TRANSLATE_AUDIT', async (job, setProgress) => {
-    return runTranslateAuditJob(job.payload_json, setProgress);
+  registerJobHandler('AI_TRANSLATE_AUDIT', async (job, setProgress, ctx) => {
+    return runTranslateAuditJob(job.payload_json, setProgress, ctx);
   });
 
-  registerJobHandler('AI_TRANSLATE_TEMPLATE', async (job, setProgress) => {
+  registerJobHandler('AI_TRANSLATE_TEMPLATE', async (job, setProgress, ctx) => {
     const { templateId, userId, force = false, providerPref = 'shared' } = job.payload_json;
     const tcRes = await query(
       `SELECT tc.*, tr.id AS tr_id
@@ -414,6 +431,7 @@ export function registerAiJobHandlers() {
     const rows = tcRes.rows.filter((r) => force || !r.tr_id);
     let translated = 0;
     for (let i = 0; i < rows.length; i++) {
+      await ctx?.checkControl?.();
       const tc = rows[i];
       const out = await executeMaskedAiCall({
         projectId: null,
@@ -430,7 +448,9 @@ export function registerAiJobHandlers() {
           solution: tc.solution,
         },
         providerPref,
+        signal: ctx?.signal || null,
       });
+      await ctx?.checkControl?.();
       const parsed = parseJsonSafely(out.unmasked_response);
       await query(
         `INSERT INTO testcase_translations (testcase_id, lang, title_vi, description_vi, rationale_vi, impact_vi, solution_vi, is_ai_generated, updated_by)
@@ -450,12 +470,12 @@ export function registerAiJobHandlers() {
         ]
       );
       translated++;
-      await setProgress(((i + 1) / Math.max(1, rows.length)) * 100);
+      await setProgress(((i + 1) / Math.max(1, rows.length)) * 100, `Đã Việt hóa ${i + 1}/${rows.length} tiêu chí`);
     }
     return { translated_testcases: translated };
   });
 
-  registerJobHandler('AI_SUGGEST_VA_GROUP', async (job, setProgress) => {
+  registerJobHandler('AI_SUGGEST_VA_GROUP', async (job, setProgress, ctx) => {
     const { projectId, userId, providerPref = 'shared' } = job.payload_json;
     const gRes = await query(
       `SELECT * FROM project_va_groups WHERE project_id = $1 AND (product = 'Khác' OR action_type = 'Specific')`,
@@ -463,6 +483,7 @@ export function registerAiJobHandlers() {
     );
     const suggestions = [];
     for (let i = 0; i < gRes.rows.length; i++) {
+      await ctx?.checkControl?.();
       const g = gRes.rows[i];
       const out = await executeMaskedAiCall({
         projectId,
@@ -472,10 +493,12 @@ export function registerAiJobHandlers() {
           'Phan loai nhom VA va tra ve JSON: {"product":"...","action_type":"Patch|Config|Specific","title_vi":"..."}.',
         payloadObj: { product: g.product, action_type: g.action_type, title: g.title_vi, desc: g.description_vi },
         providerPref,
+        signal: ctx?.signal || null,
       });
+      await ctx?.checkControl?.();
       const parsed = parseJsonSafely(out.unmasked_response);
       suggestions.push({ group_id: g.id, ...(parsed || { title_vi: out.unmasked_response }) });
-      await setProgress(((i + 1) / Math.max(1, gRes.rows.length)) * 100);
+      await setProgress(((i + 1) / Math.max(1, gRes.rows.length)) * 100, `Đã phân loại ${i + 1}/${gRes.rows.length} nhóm`);
     }
     return { suggestions };
   });

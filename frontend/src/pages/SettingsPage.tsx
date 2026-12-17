@@ -291,11 +291,11 @@ export const SettingsPage: React.FC = () => {
           <div className="flex gap-2">
             {isAdmin && (
               <button className="btn btn-primary btn-sm">
-                <IconCheck /> Lưu AI chung
+                <IconCheck /> Lưu
               </button>
             )}
             <button type="button" className="btn btn-sm" onClick={runTestAi} disabled={testingAi}>
-              <IconSparkles /> {testingAi ? 'Đang test...' : 'Test kết nối AI'}
+              <IconSparkles /> {testingAi ? 'Đang test...' : 'Test AI'}
             </button>
           </div>
           {aiTestResult && (
@@ -348,7 +348,7 @@ export const SettingsPage: React.FC = () => {
             />
           </div>
           <button className="btn btn-primary btn-sm">
-            <IconCheck /> Lưu Key cá nhân
+            <IconCheck /> Lưu Key
           </button>
         </form>
       </div>
@@ -360,10 +360,10 @@ export const SettingsPage: React.FC = () => {
           {isAdmin && (
             <div className="flex gap-2">
               <button className="btn btn-primary btn-sm" onClick={savePrompts}>
-                <IconCheck /> Lưu Prompts
+                <IconCheck /> Lưu
               </button>
               <button className="btn btn-sm" onClick={resetPrompts}>
-                Khôi phục mặc định
+                Mặc định
               </button>
             </div>
           )}

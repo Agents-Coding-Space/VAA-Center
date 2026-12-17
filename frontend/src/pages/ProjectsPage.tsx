@@ -48,7 +48,7 @@ export const ProjectsPage: React.FC = () => {
         </div>
         <button className="btn btn-primary" onClick={() => setOpen(true)}>
           <IconPlus />
-          <span>Tạo Dự án mới</span>
+          <span>Tạo dự án</span>
         </button>
       </div>
 

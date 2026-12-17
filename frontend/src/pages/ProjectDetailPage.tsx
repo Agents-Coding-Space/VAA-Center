@@ -6,7 +6,7 @@ import { useDebounce } from '../hooks/useDebounce';
 import { SideDrawer } from '../components/SideDrawer';
 import { FileDropzone } from '../components/FileDropzone';
 import { ProjectMasterTab } from '../components/ProjectMasterTab';
-import { InfoTip } from '../components/Tooltip';
+import { InfoTip, Tooltip } from '../components/Tooltip';
 import {
   IconUpload,
   IconDownload,
@@ -399,28 +399,31 @@ export const ProjectDetailPage: React.FC = () => {
 
   return (
     <div className="flex-col gap-4">
-      <div className="flex items-center justify-between" style={{ flexWrap: 'wrap', gap: 12 }}>
+      <div className="toolbar justify-between">
         <div>
           <h2>
             {overview.project.code} — {overview.project.name}
           </h2>
           <p className="page-desc">
-            Khách hàng: {overview.project.customer_name} · Thiết bị: {overview.hosts.length} · Nhóm VA:{' '}
-            {overview.va_groups.length}
+            {overview.project.customer_name} · {overview.hosts.length} thiết bị · {overview.va_groups.length} nhóm VA
           </p>
         </div>
-        <div className="flex gap-2" style={{ flexWrap: 'wrap' }}>
-          <button className="btn btn-primary" onClick={() => setImportOpen(true)}>
-            <IconUpload />
-            <span>Nạp .nessus / Master-Script</span>
-          </button>
-          <button
-            className="btn"
-            onClick={() => downloadFile(`/api/projects/${id}/export-nessus`, `updated_${id}.nessus`)}
-          >
-            <IconDownload />
-            <span>Xuất .nessus cập nhật</span>
-          </button>
+        <div className="flex gap-2">
+          <Tooltip content="Tải lên file .nessus hoặc gói Master-Script (.zip / result.json + evidence_raw.txt)">
+            <button className="btn btn-primary" onClick={() => setImportOpen(true)}>
+              <IconUpload />
+              <span>Nạp Scan</span>
+            </button>
+          </Tooltip>
+          <Tooltip content="Xuất lại file .nessus XML đã cập nhật trạng thái">
+            <button
+              className="btn"
+              onClick={() => downloadFile(`/api/projects/${id}/export-nessus`, `updated_${id}.nessus`)}
+            >
+              <IconDownload />
+              <span>Xuất .nessus</span>
+            </button>
+          </Tooltip>
         </div>
       </div>
 
@@ -429,11 +432,14 @@ export const ProjectDetailPage: React.FC = () => {
         <div className="flex items-center justify-between" style={{ flexWrap: 'wrap', gap: 12 }}>
           <div className="flex items-center gap-4">
             <div>
-              <div className="text-muted">Tỉ lệ Đạt chuẩn (Đạt / (Tổng - N/A))</div>
-              <strong style={{ fontSize: 24 }}>{summary.pass_rate}%</strong>
+              <div className="flex items-center gap-1 text-muted">
+                <span>Tỉ lệ Đạt</span>
+                <InfoTip text="Đạt / (Tổng tiêu chí - N/A)" />
+              </div>
+              <strong style={{ fontSize: 22 }}>{summary.pass_rate}%</strong>
             </div>
             {summary.summary_stale && (
-              <span className="badge badge-warning">Tóm tắt AI cần cập nhật theo số liệu mới</span>
+              <span className="badge badge-warning">Cần AI Tóm tắt lại</span>
             )}
           </div>
           <div className="flex gap-2" style={{ flexWrap: 'wrap' }}>
@@ -448,20 +454,29 @@ export const ProjectDetailPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2" style={{ flexWrap: 'wrap', borderTop: '1px solid var(--border)', paddingTop: 12 }}>
-          <strong style={{ fontSize: 13.5 }}>AI 1-Click (Mask → AI → Unmask):</strong>
-          <button className="btn btn-sm" onClick={() => triggerAiJob('translate-va', { force: false })}>
-            <IconSparkles /> AI Việt hóa VA
-          </button>
-          <button className="btn btn-sm" onClick={() => triggerAiJob('translate-audit', { force: false })}>
-            <IconSparkles /> AI Tóm tắt Audit
-          </button>
-          <button className="btn btn-sm" onClick={() => triggerAiJob('suggest-va-group', { async: true })}>
-            <IconSparkles /> AI Gợi ý nhóm VA
-          </button>
-          <button className="btn btn-primary btn-sm" onClick={() => triggerAiJob('exec-summary', {})}>
-            <IconSparkles /> AI Tóm tắt điều hành
-          </button>
+        <div className="toolbar" style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+          <strong style={{ fontSize: 13 }}>AI 1-Click:</strong>
+          <InfoTip text="Tự động Mask → Gọi AI → Leak Check → Unmask" />
+          <Tooltip content="Dịch & tóm tắt các nhóm lỗ hổng VA sang tiếng Việt">
+            <button className="btn btn-sm" onClick={() => triggerAiJob('translate-va', { force: false })}>
+              <IconSparkles /> AI Dịch VA
+            </button>
+          </Tooltip>
+          <Tooltip content="Tạo tóm tắt tiếng Việt cho các kết quả Audit">
+            <button className="btn btn-sm" onClick={() => triggerAiJob('translate-audit', { force: false })}>
+              <IconSparkles /> AI Dịch Audit
+            </button>
+          </Tooltip>
+          <Tooltip content="Gợi ý gom nhóm lại các lỗ hổng VA chưa phân loại">
+            <button className="btn btn-sm" onClick={() => triggerAiJob('suggest-va-group', { async: true })}>
+              <IconSparkles /> AI Gom nhóm
+            </button>
+          </Tooltip>
+          <Tooltip content="Tổng hợp số liệu đã Mask và viết tóm tắt điều hành">
+            <button className="btn btn-primary btn-sm" onClick={() => triggerAiJob('exec-summary', {})}>
+              <IconSparkles /> AI Tóm tắt
+            </button>
+          </Tooltip>
           {activeJobId && (
             <span className="badge badge-info">
               Job #{activeJobId}: {activeJobProgress}%
@@ -470,24 +485,24 @@ export const ProjectDetailPage: React.FC = () => {
         </div>
       </div>
 
-      <div className="flex gap-2" style={{ flexWrap: 'wrap' }}>
+      <div className="toolbar">
         <button className={`btn ${activeTab === 'master' ? 'btn-primary' : ''}`} onClick={() => setActiveTab('master')}>
-          Thông tin chung &amp; Tài sản (Master)
+          Host Master
         </button>
         <button className={`btn ${activeTab === 'audit' ? 'btn-primary' : ''}`} onClick={() => setActiveTab('audit')}>
-          Rà soát Audit ({allRows.length})
+          Audit ({allRows.length})
         </button>
         <button className={`btn ${activeTab === 'va' ? 'btn-primary' : ''}`} onClick={() => setActiveTab('va')}>
-          Nhóm lỗ hổng VA ({overview.va_groups.length})
+          Nhóm VA ({overview.va_groups.length})
         </button>
         <button className={`btn ${activeTab === 'hosts' ? 'btn-primary' : ''}`} onClick={() => setActiveTab('hosts')}>
-          Thiết bị Scan ({overview.hosts.length})
+          Thiết bị ({overview.hosts.length})
         </button>
         <button className={`btn ${activeTab === 'ai' ? 'btn-primary' : ''}`} onClick={() => setActiveTab('ai')}>
-          Mask / Leak Check &amp; AI
+          Mask &amp; AI
         </button>
         <button className={`btn ${activeTab === 'reports' ? 'btn-primary' : ''}`} onClick={() => setActiveTab('reports')}>
-          Báo cáo DOCX/XLSX &amp; Đồng bộ ngược
+          Báo cáo
         </button>
       </div>
 
@@ -497,11 +512,11 @@ export const ProjectDetailPage: React.FC = () => {
 
       {activeTab === 'audit' && (
         <div className="card flex-col gap-3">
-          <div className="flex items-center justify-between" style={{ flexWrap: 'wrap', gap: 10 }}>
-            <div className="flex items-center gap-2" style={{ flex: 1, minWidth: 280, flexWrap: 'wrap' }}>
+          <div className="toolbar justify-between">
+            <div className="toolbar toolbar-grow">
               <input
-                className="input"
-                style={{ maxWidth: 300 }}
+                className="input toolbar-grow"
+                style={{ maxWidth: 280 }}
                 placeholder="Tìm STT, tiêu đề, ghi chú..."
                 value={auditSearch}
                 onChange={(e) => {
@@ -509,20 +524,22 @@ export const ProjectDetailPage: React.FC = () => {
                   setAuditPage(1);
                 }}
               />
-              <button
-                className={`btn btn-sm ${filterReview ? 'btn-primary' : ''}`}
-                onClick={() => {
-                  setFilterReview(!filterReview);
-                  setAuditPage(1);
-                }}
-              >
-                Cần duyệt (Warning/Error/Caution)
-              </button>
+              <Tooltip content="Chỉ hiển thị Warning, Error hoặc Caution">
+                <button
+                  className={`btn btn-sm ${filterReview ? 'btn-primary' : ''}`}
+                  onClick={() => {
+                    setFilterReview(!filterReview);
+                    setAuditPage(1);
+                  }}
+                >
+                  Cần duyệt
+                </button>
+              </Tooltip>
               <button
                 className={`btn btn-sm ${auditTreeView ? 'btn-primary' : ''}`}
                 onClick={() => setAuditTreeView(!auditTreeView)}
               >
-                {auditTreeView ? 'Chế độ Cây 2 cấp' : 'Chế độ Bảng phẳng'}
+                {auditTreeView ? 'Cây 2 cấp' : 'Bảng phẳng'}
               </button>
               {auditTreeView && (
                 <>
@@ -534,7 +551,7 @@ export const ProjectDetailPage: React.FC = () => {
                       setExpandedAuditGroups(next);
                     }}
                   >
-                    Mở tất cả
+                    Mở hết
                   </button>
                   <button className="btn btn-sm" onClick={() => setExpandedAuditGroups({})}>
                     Thu gọn
@@ -544,7 +561,7 @@ export const ProjectDetailPage: React.FC = () => {
             </div>
             {selectedIds.length > 0 && (
               <div className="flex items-center gap-2">
-                <select className="select" style={{ width: 170 }} value={bulkStatus} onChange={(e) => setBulkStatus(e.target.value)}>
+                <select className="select select-sm" style={{ width: 140 }} value={bulkStatus} onChange={(e) => setBulkStatus(e.target.value)}>
                   {Object.keys(STATUS_META).map((s) => (
                     <option key={s} value={s}>
                       {s}
@@ -552,7 +569,7 @@ export const ProjectDetailPage: React.FC = () => {
                   ))}
                 </select>
                 <button className="btn btn-primary btn-sm" onClick={handleBulkUpdate}>
-                  Đổi hàng loạt ({selectedIds.length})
+                  Đổi ({selectedIds.length})
                 </button>
               </div>
             )}
@@ -814,8 +831,14 @@ export const ProjectDetailPage: React.FC = () => {
                       <span className="badge badge-info">{g.action_type}</span>
                     </td>
                     <td>
-                      <div>{g.title_vi}</div>
-                      {g.impact_vi && <div className="text-muted">Ảnh hưởng: {g.impact_vi}</div>}
+                      <Tooltip content={g.title_vi}>
+                        <div className="cell-ellipsis" style={{ maxWidth: 360 }}>{g.title_vi}</div>
+                      </Tooltip>
+                      {g.impact_vi && (
+                        <Tooltip content={g.impact_vi}>
+                          <div className="text-muted cell-ellipsis" style={{ maxWidth: 360 }}>{g.impact_vi}</div>
+                        </Tooltip>
+                      )}
                     </td>
                     <td>
                       <span className="badge badge-danger">C:{g.count_crit}</span>{' '}
@@ -826,11 +849,13 @@ export const ProjectDetailPage: React.FC = () => {
                     <td className="mono">{g.max_cvss}</td>
                     <td>
                       {g.is_verified ? (
-                        <span className="badge badge-success">Đã duyệt Cache</span>
+                        <span className="badge badge-success">Đã duyệt</span>
                       ) : (
-                        <button className="btn btn-sm" onClick={() => approveVaGroup(g)}>
-                          <IconCheck /> Duyệt &amp; Lưu Cache
-                        </button>
+                        <Tooltip content="Duyệt và lưu vào VA Cache dùng chung">
+                          <button className="btn btn-sm" onClick={() => approveVaGroup(g)}>
+                            <IconCheck /> Lưu Cache
+                          </button>
+                        </Tooltip>
                       )}
                     </td>
                   </tr>
@@ -902,21 +927,23 @@ export const ProjectDetailPage: React.FC = () => {
                   <div className="code-block">{maskPreview.sample_masked}</div>
                 </>
               )}
-              <button
-                className="btn btn-sm"
-                onClick={() =>
-                  downloadFile(`/api/projects/${id}/mask/workspace-export`, `ai_workspace_masked_${id}.json`)
-                }
-              >
-                <IconDownload /> Xuất gói sạch AI Workspace (.json)
-              </button>
+              <Tooltip content="Xuất gói JSON đã ẩn danh để xử lý AI ngoài">
+                <button
+                  className="btn btn-sm"
+                  onClick={() =>
+                    downloadFile(`/api/projects/${id}/mask/workspace-export`, `ai_workspace_masked_${id}.json`)
+                  }
+                >
+                  <IconDownload /> Xuất JSON
+                </button>
+              </Tooltip>
             </div>
 
             <div className="card flex-col gap-3">
               <div className="flex items-center justify-between">
-                <h3>Tóm tắt Hiện trạng &amp; Kết luận</h3>
+                <h3>Tóm tắt Điều hành</h3>
                 <button className="btn btn-primary btn-sm" onClick={() => triggerAiJob('exec-summary', {})}>
-                  <IconSparkles /> AI 1-Click Tóm tắt
+                  <IconSparkles /> AI Tóm tắt
                 </button>
               </div>
               <textarea
@@ -924,7 +951,7 @@ export const ProjectDetailPage: React.FC = () => {
                 rows={7}
                 value={execSummary}
                 onChange={(e) => setExecSummary(e.target.value)}
-                placeholder="Nhấn AI 1-Click Tóm tắt (chỉ gửi thống kê tổng hợp đã mask) hoặc soạn thủ công..."
+                placeholder="Nhấn AI Tóm tắt hoặc soạn thủ công..."
               />
               <button
                 className="btn btn-sm"
@@ -937,31 +964,31 @@ export const ProjectDetailPage: React.FC = () => {
                   await loadAll();
                 }}
               >
-                <IconCheck /> Lưu Executive Summary
+                <IconCheck /> Lưu
               </button>
             </div>
           </div>
 
           <div className="grid-2">
             <div className="card flex-col gap-3">
-              <h3>Giải mã kết quả AI (Unmask)</h3>
+              <h3>Giải mã Unmask</h3>
               <textarea
                 className="textarea"
                 rows={4}
-                placeholder="Dán văn bản chứa token [IP_001], [HOST_001], [DOMAIN_001] trả về từ AI..."
+                placeholder="Dán văn bản chứa token [IP_001], [HOST_001]..."
                 value={aiPasteInput}
                 onChange={(e) => setAiPasteInput(e.target.value)}
               />
               <button className="btn btn-primary btn-sm" onClick={runUnmaskPaste} disabled={!aiPasteInput}>
-                Giải mã Unmask
+                Unmask
               </button>
               {unmaskedPasteOut && <div className="code-block">{unmaskedPasteOut}</div>}
             </div>
 
             <div className="card flex-col gap-3">
-              <h3>Mask / Unmask File .docx &amp; Leak Check độc lập</h3>
+              <h3>Mask .docx &amp; Leak Check</h3>
               <FileDropzone
-                label="Chọn file .docx để Mask hoặc Unmask giữ nguyên định dạng"
+                label="Chọn file .docx"
                 accept=".docx"
                 files={docxMaskFiles}
                 onChange={setDocxMaskFiles}
@@ -972,7 +999,7 @@ export const ProjectDetailPage: React.FC = () => {
                   disabled={docxMaskFiles.length === 0}
                   onClick={() => handleDocxTransform('docx')}
                 >
-                  Mask .docx + Leak Check
+                  Mask .docx
                 </button>
                 <button
                   className="btn btn-sm"
@@ -985,12 +1012,12 @@ export const ProjectDetailPage: React.FC = () => {
               <textarea
                 className="textarea"
                 rows={2}
-                placeholder="Dán văn bản cần kiểm tra rò rỉ (IPv4/IPv6/Email/Domain/X.509)..."
+                placeholder="Văn bản kiểm tra rò rỉ (IPv4/IPv6/Email/Domain/X.509)..."
                 value={leakText}
                 onChange={(e) => setLeakText(e.target.value)}
               />
               <button className="btn btn-sm" onClick={runStandaloneLeakCheck}>
-                Chạy Leak Check
+                Leak Check
               </button>
               {leakReport && (
                 <div>
@@ -1117,33 +1144,37 @@ export const ProjectDetailPage: React.FC = () => {
                     method: 'POST',
                     body: JSON.stringify({ presets: columns }),
                   });
-                  notify('Đã lưu cấu hình cột cá nhân.', 'success');
+                  notify('Đã lưu cấu hình cột.', 'success');
                 }}
               >
-                Lưu Preset cá nhân
+                Lưu Preset
               </button>
-              <button className="btn btn-primary btn-sm" onClick={() => exportReport('docx')}>
-                <IconDownload /> Xuất Báo cáo .docx
-              </button>
-              <button className="btn btn-sm" onClick={() => exportReport('xlsx')}>
-                <IconDownload /> Xuất .xlsx
-              </button>
+              <Tooltip content="Xuất báo cáo Word chuẩn SAMPLE.docx">
+                <button className="btn btn-primary btn-sm" onClick={() => exportReport('docx')}>
+                  <IconDownload /> Tải Word
+                </button>
+              </Tooltip>
+              <Tooltip content="Xuất bảng Excel 6 sheet chuẩn NCS">
+                <button className="btn btn-sm" onClick={() => exportReport('xlsx')}>
+                  <IconDownload /> Tải Excel
+                </button>
+              </Tooltip>
             </div>
           </div>
 
           <form onSubmit={handleReverseSync} className="card flex-col gap-3">
             <div className="flex items-center gap-2">
-              <h3>Đồng bộ Ngược từ File .docx / .xlsx</h3>
-              <InfoTip text="Tải lên file .docx hoặc .xlsx đã chỉnh sửa trạng thái Audit ngoài Word/Excel — hệ thống tự tính lại Tỉ lệ Đạt và giữ nguyên nhận xét thủ công." />
+              <h3>Đồng bộ Ngược</h3>
+              <InfoTip text="Tải lên file .docx hoặc .xlsx đã sửa tay trạng thái Audit để đồng bộ ngược." />
             </div>
             <FileDropzone
-              label="Chọn file .docx hoặc .xlsx đã chỉnh sửa"
+              label="Chọn .docx / .xlsx đã chỉnh sửa"
               accept=".docx,.xlsx"
               files={syncFiles}
               onChange={setSyncFiles}
             />
             <button className="btn btn-primary btn-sm" disabled={syncFiles.length === 0}>
-              <IconUpload /> Đồng bộ Ngược
+              <IconUpload /> Đồng bộ
             </button>
           </form>
         </div>

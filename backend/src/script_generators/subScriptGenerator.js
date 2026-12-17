@@ -115,8 +115,8 @@ export function renderPowerShellSubScript(tc) {
             $status = "FAILED"
         }
     }`;
-  } else if (checkType === 'CMD_EXEC' || extra.cmd || extra.powershell_args) {
-    const cmdText = escapePs(extra.cmd || extra.powershell_args || tc.command_or_condition);
+  } else if (checkType === 'CMD_EXEC' || extra.cmd || extra.powershell_args || tc.command_text) {
+    const cmdText = escapePs(extra.cmd || extra.powershell_args || tc.command_text || tc.command_or_condition);
     checkLogic = `
     $cmdString = '${cmdText}'
     $cmdOut = Invoke-Expression $cmdString 2>&1 | Out-String
@@ -229,8 +229,8 @@ export function renderBashSubScript(tc) {
     if [ -n "${maxVal}" ] && [ "$NUM_VAL" -gt "${maxVal}" ]; then PASS_CHECK=0; fi
     if [ "$PASS_CHECK" -eq 1 ]; then STATUS="PASSED"; else STATUS="FAILED"; fi
   fi`;
-  } else if (checkType === 'CMD_EXEC' || extra.cmd) {
-    const rawCmd = String(extra.cmd || tc.command_or_condition || 'true');
+  } else if (checkType === 'CMD_EXEC' || extra.cmd || tc.command_text) {
+    const rawCmd = String(extra.cmd || tc.command_text || tc.command_or_condition || 'true');
     cmdBlock = `
   CMD_B64='${Buffer.from(rawCmd, 'utf8').toString('base64')}'
   CMD_STR="$(printf '%s' "$CMD_B64" | base64 -d)"

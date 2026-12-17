@@ -1,6 +1,22 @@
 import ExcelJS from 'exceljs';
 import { query, withTransaction, createHttpError } from '../models/db.js';
 
+export const ASSESSMENT_TYPES = ['VA', 'Audit', 'VA + Audit'];
+export const ENVIRONMENTS = ['Production', 'Staging', 'UAT', 'Dev', 'DR'];
+export const CRITICALITIES = ['Cao', 'Trung bình', 'Thấp'];
+export const VIRT_PLATFORMS = ['Vật lý', 'VMware', 'Hyper-V', 'KVM', 'Cloud'];
+export const DEVICE_TYPES = ['Server', 'Database', 'Network', 'Firewall', 'Storage', 'Khác'];
+
+function normalizeAssessmentType(raw = '') {
+  const s = String(raw || '').trim();
+  if (!s) return 'VA + Audit';
+  const low = s.toLowerCase();
+  if (low === 'va') return 'VA';
+  if (low === 'audit') return 'Audit';
+  if (low.includes('va') && low.includes('audit')) return 'VA + Audit';
+  return s;
+}
+
 export const MASTER_INFO_FIELDS = [
   { key: 'customer', label: 'Tên khách hàng' },
   { key: 'unit', label: 'Đơn vị sử dụng hệ thống' },
@@ -183,7 +199,7 @@ export async function createMasterAsset(projectId, payload = {}) {
         payload.virt_platform || '',
         payload.network_zone || '',
         payload.owner || '',
-        payload.assessment_type || 'VA + Audit',
+        normalizeAssessmentType(payload.assessment_type),
         payload.standard || 'CIS Benchmark',
         payload.note || '',
       ]
@@ -266,7 +282,7 @@ export async function updateMasterAsset(projectId, rowId, payload = {}) {
       payload.virt_platform ?? cur.virt_platform,
       payload.network_zone ?? cur.network_zone,
       payload.owner ?? cur.owner,
-      payload.assessment_type ?? cur.assessment_type,
+      payload.assessment_type !== undefined ? normalizeAssessmentType(payload.assessment_type) : cur.assessment_type,
       payload.standard ?? cur.standard,
       payload.note ?? cur.note,
       rowId,
@@ -393,7 +409,7 @@ export async function importMasterXlsx(projectId, file) {
             r.virt_platform || '',
             r.network_zone || '',
             r.owner || '',
-            r.assessment_type || '',
+            normalizeAssessmentType(r.assessment_type),
             r.standard || '',
             r.note || '',
           ]

@@ -7,6 +7,7 @@ import { SideDrawer } from '../components/SideDrawer';
 import { FileDropzone } from '../components/FileDropzone';
 import { InfoTip, Tooltip } from '../components/Tooltip';
 import { TestcaseEditorDrawer, TestcaseDraft } from '../components/TestcaseEditorDrawer';
+import { ScriptStudioTab } from '../components/ScriptStudioTab';
 import {
   IconUpload,
   IconSearch,
@@ -20,13 +21,15 @@ import {
   IconChevronDown,
   IconGripVertical,
   IconEdit,
+  IconTerminal,
 } from '../components/SvgIcons';
 
 export const LibraryPage: React.FC = () => {
   const { user } = useAuth();
   const { notify } = useToast();
   const isAdmin = user?.role === 'ADMIN';
-  const [mode, setMode] = useState<'templates' | 'custom'>('templates');
+  const [mode, setMode] = useState<'templates' | 'custom' | 'studio'>('templates');
+  const [studioInitialSource, setStudioInitialSource] = useState<{ type: 'TEMPLATE' | 'CUSTOM'; id: number } | null>(null);
 
   // Templates state
   const [templates, setTemplates] = useState<any[]>([]);
@@ -555,10 +558,10 @@ export const LibraryPage: React.FC = () => {
 
   return (
     <div className="flex-col gap-4">
-      <div className="flex items-center justify-between" style={{ flexWrap: 'wrap', gap: 12 }}>
+      <div className="toolbar justify-between">
         <div className="flex items-center gap-2">
           <h2>Kho Checklist &amp; Script</h2>
-          <InfoTip text="Template .audit chuẩn 2 cấp Category → Testcase và Custom Builder kéo-thả theo Category hoặc từng mục." />
+          <InfoTip text="Template .audit 2 cấp, Custom Builder kéo-thả và Trình tạo Script tùy biến." />
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -571,19 +574,29 @@ export const LibraryPage: React.FC = () => {
             className={`btn ${mode === 'custom' ? 'btn-primary' : ''}`}
             onClick={() => setMode('custom')}
           >
-            Custom Builder ({customs.length})
+            Custom ({customs.length})
+          </button>
+          <button
+            className={`btn ${mode === 'studio' ? 'btn-primary' : ''}`}
+            onClick={() => setMode('studio')}
+          >
+            <IconTerminal size={15} /> Trình tạo Script
           </button>
           {mode === 'templates' && isAdmin && (
-            <button className="btn btn-primary" onClick={() => setShowUploadPanel(!showUploadPanel)}>
-              <IconUpload />
-              <span>Nạp .audit / .pdf</span>
-            </button>
+            <Tooltip content="Tải lên file .audit và CIS Benchmark .pdf">
+              <button className="btn btn-primary" onClick={() => setShowUploadPanel(!showUploadPanel)}>
+                <IconUpload size={15} />
+                <span>Nạp .audit</span>
+              </button>
+            </Tooltip>
           )}
           {mode === 'custom' && (
-            <button className="btn btn-primary" onClick={() => setCreateCustomOpen(true)}>
-              <IconPlus />
-              <span>Tạo Custom Checklist</span>
-            </button>
+            <Tooltip content="Tạo mới Custom Checklist">
+              <button className="btn btn-primary" onClick={() => setCreateCustomOpen(true)}>
+                <IconPlus size={15} />
+                <span>Tạo Custom</span>
+              </button>
+            </Tooltip>
           )}
         </div>
       </div>
@@ -641,7 +654,13 @@ export const LibraryPage: React.FC = () => {
         </form>
       )}
 
-      {mode === 'templates' ? (
+      {mode === 'studio' ? (
+        <ScriptStudioTab
+          templates={templates}
+          customs={customs}
+          initialSource={studioInitialSource}
+        />
+      ) : mode === 'templates' ? (
         <div className="grid-2" style={{ gridTemplateColumns: '290px 1fr', alignItems: 'start' }}>
           <div className="card flex-col gap-2">
             <div className="flex items-center justify-between mb-2">
@@ -700,13 +719,26 @@ export const LibraryPage: React.FC = () => {
                       {detail.testcases.filter((x: any) => x.title_vi).length}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2" style={{ flexWrap: 'wrap' }}>
-                    <button className="btn btn-sm" onClick={triggerAiTranslateTemplate}>
-                      <IconSparkles size={14} /> AI Việt hóa
-                    </button>
+                  <div className="toolbar">
+                    <Tooltip content="Mở Trình tạo Script với Template này">
+                      <button
+                        className="btn btn-sm"
+                        onClick={() => {
+                          setStudioInitialSource({ type: 'TEMPLATE', id: detail.template.id });
+                          setMode('studio');
+                        }}
+                      >
+                        <IconTerminal size={14} /> Tạo Script
+                      </button>
+                    </Tooltip>
+                    <Tooltip content="Dùng AI dịch các tiêu chí Template sang tiếng Việt">
+                      <button className="btn btn-sm" onClick={triggerAiTranslateTemplate}>
+                        <IconSparkles size={14} /> AI Việt hóa
+                      </button>
+                    </Tooltip>
                     <select
                       className="select select-sm"
-                      style={{ width: 200 }}
+                      style={{ width: 175 }}
                       value={crossTargetId}
                       onChange={(e) => setCrossTargetId(e.target.value ? Number(e.target.value) : '')}
                     >
@@ -723,7 +755,7 @@ export const LibraryPage: React.FC = () => {
                       Map chéo
                     </button>
                     <button className="btn btn-sm" onClick={() => runCrossMap(true)} disabled={!crossTargetId}>
-                      + AI Fallback
+                      AI Map
                     </button>
                   </div>
                 </div>
@@ -759,18 +791,18 @@ export const LibraryPage: React.FC = () => {
                     />
                   </div>
                   <div className="flex gap-2">
-                    <button
-                      className="btn btn-sm"
-                      onClick={() => toggleAllCats(detail.categories || [], setExpandedTplCats, true)}
-                    >
-                      Mở tất cả
-                    </button>
-                    <button
-                      className="btn btn-sm"
-                      onClick={() => toggleAllCats(detail.categories || [], setExpandedTplCats, false)}
-                    >
-                      Thu gọn tất cả
-                    </button>
+                      <button
+                        className="btn btn-sm"
+                        onClick={() => toggleAllCats(detail.categories || [], setExpandedTplCats, true)}
+                      >
+                        Mở hết
+                      </button>
+                      <button
+                        className="btn btn-sm"
+                        onClick={() => toggleAllCats(detail.categories || [], setExpandedTplCats, false)}
+                      >
+                        Thu gọn
+                      </button>
                   </div>
                 </div>
 
@@ -931,17 +963,32 @@ export const LibraryPage: React.FC = () => {
               </select>
             </div>
             {customDetail && (
-              <button
-                className="btn btn-primary btn-sm"
-                onClick={() =>
-                  downloadFile(
-                    `/api/custom-checklists/${customDetail.checklist.id}/bundle`,
-                    `${customDetail.checklist.code}_bundle.zip`
-                  )
-                }
-              >
-                <IconDownload size={14} /> Tải Master-Script Bundle (.zip)
-              </button>
+              <div className="flex gap-2">
+                <Tooltip content="Mở Trình tạo Script với Custom Checklist này">
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setStudioInitialSource({ type: 'CUSTOM', id: customDetail.checklist.id });
+                      setMode('studio');
+                    }}
+                  >
+                    <IconTerminal size={14} /> Tạo Script
+                  </button>
+                </Tooltip>
+                <Tooltip content="Tải Master-Script Bundle (.zip)">
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={() =>
+                      downloadFile(
+                        `/api/custom-checklists/${customDetail.checklist.id}/bundle`,
+                        `${customDetail.checklist.code}_bundle.zip`
+                      )
+                    }
+                  >
+                    <IconDownload size={14} /> Xuất Bundle
+                  </button>
+                </Tooltip>
+              </div>
             )}
           </div>
 
@@ -1102,7 +1149,7 @@ export const LibraryPage: React.FC = () => {
                     disabled={!customDetail}
                     onClick={() => setCustomEditorState({ open: true, isCreate: true, tc: {} })}
                   >
-                    <IconPlus size={13} /> Thêm Testcase
+                    <IconPlus size={13} /> Thêm mục
                   </button>
                   <button
                     className="btn btn-sm"
@@ -1121,7 +1168,7 @@ export const LibraryPage: React.FC = () => {
                     className="btn btn-sm"
                     onClick={() => toggleAllCats(customDetail?.categories || [], setExpandedCustomCats, false)}
                   >
-                    Gọn
+                    Thu gọn
                   </button>
                 </div>
               </div>

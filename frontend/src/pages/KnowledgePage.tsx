@@ -106,7 +106,7 @@ export const KnowledgePage: React.FC = () => {
                 onChange={setParserFiles}
               />
               <button className="btn btn-primary btn-sm" disabled={parserFiles.length === 0}>
-                <IconUpload /> Nạp Parser Script
+                <IconUpload /> Nạp Parser
               </button>
             </div>
           </form>
@@ -132,7 +132,7 @@ export const KnowledgePage: React.FC = () => {
                   <td>
                     <div className="flex gap-2">
                       <button className="btn btn-sm" onClick={() => viewParser(p.id)}>
-                        <IconDownload /> Xem / Tải
+                        <IconDownload /> Xem
                       </button>
                       {isAdmin && !p.is_default && (
                         <button

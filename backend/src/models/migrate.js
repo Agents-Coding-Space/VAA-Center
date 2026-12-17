@@ -414,6 +414,14 @@ export async function runMigrations() {
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   );
+
+  -- Đợt 2: Background Jobs Pause/Resume/Cancel + metadata columns
+  ALTER TABLE background_jobs DROP CONSTRAINT IF EXISTS background_jobs_status_check;
+  ALTER TABLE background_jobs ADD CONSTRAINT background_jobs_status_check
+    CHECK (status IN ('QUEUED', 'RUNNING', 'PAUSED', 'DONE', 'FAILED', 'CANCELLED'));
+  ALTER TABLE background_jobs ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ;
+  ALTER TABLE background_jobs ADD COLUMN IF NOT EXISTS progress_text TEXT;
+  ALTER TABLE background_jobs ADD COLUMN IF NOT EXISTS label VARCHAR(255);
   `;
 
   await query(sql);

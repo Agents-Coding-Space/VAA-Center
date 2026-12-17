@@ -3,7 +3,7 @@ import { apiRequest } from '../services/api';
 import { useToast } from './ToastContext';
 import { FileDropzone } from './FileDropzone';
 import { SideDrawer } from './SideDrawer';
-import { InfoTip } from './Tooltip';
+import { InfoTip, Tooltip } from './Tooltip';
 import { IconCheck, IconPlus, IconTrash, IconUpload, IconClipboard, IconDatabase } from './SvgIcons';
 
 interface Props {
@@ -11,23 +11,38 @@ interface Props {
   onChanged?: () => void;
 }
 
-const ASSET_COLS: Array<{ key: string; label: string; width: number; mono?: boolean; sticky?: string }> = [
+const ASSESSMENT_OPTS = ['VA', 'Audit', 'VA + Audit'];
+const ENV_OPTS = ['Production', 'Staging', 'UAT', 'Dev', 'DR'];
+const CRIT_OPTS = ['Cao', 'Trung bình', 'Thấp'];
+const VIRT_OPTS = ['Vật lý', 'VMware', 'Hyper-V', 'KVM', 'Cloud'];
+const DEVICE_OPTS = ['Server', 'Database', 'Network', 'Firewall', 'Storage', 'Khác'];
+
+interface AssetCol {
+  key: string;
+  label: string;
+  width: number;
+  mono?: boolean;
+  sticky?: string;
+  options?: string[];
+}
+
+const ASSET_COLS: AssetCol[] = [
   { key: 'stt', label: 'STT', width: 52, mono: true },
   { key: 'asset_id', label: 'Asset_ID', width: 96, mono: true, sticky: 'sticky-col-1' },
-  { key: 'hostname', label: 'Hostname', width: 170, sticky: 'sticky-col-2' },
+  { key: 'hostname', label: 'Hostname', width: 165, sticky: 'sticky-col-2' },
   { key: 'ip', label: 'Địa chỉ IP', width: 130, mono: true },
-  { key: 'device_type', label: 'Loại TB', width: 110 },
+  { key: 'device_type', label: 'Loại TB', width: 120, options: DEVICE_OPTS },
   { key: 'os_version', label: 'Hệ điều hành', width: 170 },
-  { key: 'role_app', label: 'Vai trò / Ứng dụng', width: 160 },
+  { key: 'role_app', label: 'Vai trò / Ứng dụng', width: 155 },
   { key: 'mac', label: 'Địa chỉ MAC', width: 145, mono: true },
-  { key: 'environment', label: 'Môi trường', width: 120 },
-  { key: 'criticality', label: 'Quan trọng', width: 115 },
-  { key: 'virt_platform', label: 'Vật lý / Ảo hóa', width: 120 },
-  { key: 'network_zone', label: 'Vùng mạng / VLAN', width: 130 },
-  { key: 'owner', label: 'Owner', width: 130 },
-  { key: 'assessment_type', label: 'Loại ĐG', width: 110 },
+  { key: 'environment', label: 'Môi trường', width: 125, options: ENV_OPTS },
+  { key: 'criticality', label: 'Quan trọng', width: 125, options: CRIT_OPTS },
+  { key: 'virt_platform', label: 'Vật lý / Ảo hóa', width: 125, options: VIRT_OPTS },
+  { key: 'network_zone', label: 'Vùng mạng / VLAN', width: 125 },
+  { key: 'owner', label: 'Owner', width: 125 },
+  { key: 'assessment_type', label: 'Loại đánh giá', width: 125, options: ASSESSMENT_OPTS },
   { key: 'standard', label: 'Tiêu chuẩn', width: 130 },
-  { key: 'note', label: 'Ghi chú', width: 160 },
+  { key: 'note', label: 'Ghi chú', width: 150 },
 ];
 
 export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
@@ -40,7 +55,6 @@ export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
   const [uploading, setUploading] = useState(false);
   const [savingInfo, setSavingInfo] = useState(false);
 
-  // Paste from Excel drawer
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
 
@@ -68,7 +82,7 @@ export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
         method: 'PUT',
         body: JSON.stringify(info),
       });
-      notify('Đã lưu Thông tin chung dự án.', 'success');
+      notify('Đã lưu Thông tin chung.', 'success');
       onChanged?.();
     } catch (err: any) {
       notify(err.message, 'error');
@@ -88,10 +102,7 @@ export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
         body: fd,
       });
       setXlsxFiles([]);
-      notify(
-        `Đã import Master.xlsx (${res.imported_info_keys} trường thông tin, ${res.imported_assets} tài sản).`,
-        'success'
-      );
+      notify(`Đã import ${res.imported_assets} tài sản từ Master.xlsx.`, 'success');
       await loadMaster();
       onChanged?.();
     } catch (err: any) {
@@ -105,7 +116,15 @@ export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
     try {
       await apiRequest(`/api/projects/${projectId}/master/assets`, {
         method: 'POST',
-        body: JSON.stringify({ hostname: 'new-server', ip: '', environment: 'Production', criticality: 'Cao' }),
+        body: JSON.stringify({
+          hostname: 'new-server',
+          ip: '',
+          device_type: 'Server',
+          environment: 'Production',
+          criticality: 'Cao',
+          virt_platform: 'VMware',
+          assessment_type: 'VA + Audit',
+        }),
       });
       await loadMaster();
       onChanged?.();
@@ -114,7 +133,7 @@ export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
     }
   };
 
-  const handleCellBlur = async (row: any, key: string, value: string) => {
+  const handleCellUpdate = async (row: any, key: string, value: string) => {
     if (String(row[key] ?? '') === value) return;
     try {
       await apiRequest(`/api/projects/${projectId}/master/assets/${row.id}`, {
@@ -142,7 +161,6 @@ export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
     if (lines.length === 0) return;
     const rows = lines.map((line, i) => {
       const c = line.split('\t').map((x) => x.trim());
-      // Support 16-col pasted rows or simple Hostname\tIP\tOS\tRole
       if (c.length >= 10) {
         return {
           stt: Number(c[0]) || i + 1,
@@ -152,12 +170,12 @@ export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
           os_version: c[4] || '',
           role_app: c[5] || '',
           mac: c[6] || '',
-          environment: c[7] || '',
-          criticality: c[8] || '',
-          virt_platform: c[9] || '',
+          environment: c[7] || 'Production',
+          criticality: c[8] || 'Cao',
+          virt_platform: c[9] || 'VMware',
           network_zone: c[10] || '',
           owner: c[11] || '',
-          assessment_type: c[12] || '',
+          assessment_type: c[12] || 'VA + Audit',
           standard: c[13] || '',
           note: c[14] || '',
           asset_id: c[15] || '',
@@ -169,6 +187,7 @@ export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
         os_version: c[2] || '',
         role_app: c[3] || '',
         environment: c[4] || 'Production',
+        assessment_type: 'VA + Audit',
       };
     });
     try {
@@ -178,7 +197,7 @@ export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
       });
       setPasteOpen(false);
       setPasteText('');
-      notify(`Đã dán ${res.assets.length} tài sản vào Host Master.`, 'success');
+      notify(`Đã dán ${res.assets.length} tài sản.`, 'success');
       await loadMaster();
       onChanged?.();
     } catch (err: any) {
@@ -192,7 +211,7 @@ export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
         method: 'POST',
         body: JSON.stringify(all ? { all: true } : { host_id: hostId }),
       });
-      notify(`Đã thêm ${res.added} thiết bị vào Host Master & đồng bộ Asset_ID.`, 'success');
+      notify(`Đã thêm ${res.added} thiết bị vào Master.`, 'success');
       await loadMaster();
       onChanged?.();
     } catch (err: any) {
@@ -207,27 +226,27 @@ export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
 
   return (
     <div className="flex-col gap-4">
-      {/* Section A: Import Master.xlsx & General Info Form */}
+      {/* Section A: General Info & Master.xlsx Import */}
       <div className="card flex-col gap-3">
-        <div className="flex items-center justify-between gap-3" style={{ flexWrap: 'wrap' }}>
+        <div className="toolbar justify-between">
           <div className="flex items-center gap-2">
             <IconDatabase size={16} />
-            <h3>1. Thông tin chung dự án &amp; Import Master.xlsx</h3>
-            <InfoTip text="Đọc trực tiếp sheet '2. Thông tin chung' & '3. Danh mục tài sản' theo chuẩn ncs-report-toolkit để điền tự động SAMPLE.docx và Excel 6 sheet." />
+            <h3>1. Thông tin chung</h3>
+            <InfoTip text="Đọc từ sheet '2. Thông tin chung' & '3. Danh mục tài sản' trong Master.xlsx để điền báo cáo Word/Excel." />
           </div>
-          <div className="flex items-center gap-2">
+          <Tooltip content="Nạp dữ liệu từ file Master.xlsx chuẩn NCS">
             <button
               className="btn btn-primary btn-sm"
               disabled={xlsxFiles.length === 0 || uploading}
               onClick={handleImportMasterXlsx}
             >
-              <IconUpload size={14} /> {uploading ? 'Đang nạp...' : 'Import Master.xlsx'}
+              <IconUpload size={14} /> {uploading ? 'Đang nạp...' : 'Import Master'}
             </button>
-          </div>
+          </Tooltip>
         </div>
 
         <FileDropzone
-          label="Kéo-thả hoặc chọn file Master.xlsx chuẩn NCS"
+          label="Chọn file Master.xlsx"
           accept=".xlsx,.xlsm"
           files={xlsxFiles}
           onChange={setXlsxFiles}
@@ -248,26 +267,30 @@ export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
           </div>
           <div>
             <button className="btn btn-primary btn-sm" disabled={savingInfo}>
-              <IconCheck size={14} /> {savingInfo ? 'Đang lưu...' : 'Lưu thông tin chung'}
+              <IconCheck size={14} /> {savingInfo ? 'Đang lưu...' : 'Lưu'}
             </button>
           </div>
         </form>
       </div>
 
-      {/* Section B: 16-Column Host Master Table */}
+      {/* Section B: 16-Column Host Master Table with Standardized Dropdowns */}
       <div className="card flex-col gap-3">
-        <div className="flex items-center justify-between gap-2" style={{ flexWrap: 'wrap' }}>
+        <div className="toolbar justify-between">
           <div className="flex items-center gap-2">
-            <h3>2. Bảng Danh mục Tài sản (Host Master — {assets.length} thiết bị)</h3>
-            <InfoTip text="16 cột chuẩn Master.xlsx. Bấm sửa trực tiếp từng ô và rời ô để tự động lưu." />
+            <h3>2. Host Master ({assets.length})</h3>
+            <InfoTip text="Bảng 16 cột chuẩn Master.xlsx. Cột phân loại dùng Dropdown chuẩn hóa; sửa xong tự động lưu." />
           </div>
           <div className="flex gap-2">
-            <button className="btn btn-sm" onClick={() => setPasteOpen(true)}>
-              <IconClipboard size={14} /> Dán từ Excel
-            </button>
-            <button className="btn btn-primary btn-sm" onClick={handleAddRow}>
-              <IconPlus size={14} /> Thêm dòng
-            </button>
+            <Tooltip content="Dán dữ liệu nhiều dòng từ Excel (TSV)">
+              <button className="btn btn-sm" onClick={() => setPasteOpen(true)}>
+                <IconClipboard size={14} /> Dán Excel
+              </button>
+            </Tooltip>
+            <Tooltip content="Thêm 1 dòng tài sản mới">
+              <button className="btn btn-primary btn-sm" onClick={handleAddRow}>
+                <IconPlus size={14} /> Thêm dòng
+              </button>
+            </Tooltip>
           </div>
         </div>
 
@@ -284,9 +307,9 @@ export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
                     {c.label}
                   </th>
                 ))}
-                <th style={{ minWidth: 110 }}>Scan</th>
-                <th style={{ minWidth: 120 }}>VA (C/H/M)</th>
-                <th style={{ minWidth: 64 }}>Xóa</th>
+                <th style={{ minWidth: 96 }}>Scan</th>
+                <th style={{ minWidth: 96 }}>VA C/H/M</th>
+                <th style={{ minWidth: 52 }}>Xóa</th>
               </tr>
             </thead>
             <tbody>
@@ -295,15 +318,36 @@ export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
                 const va = mInfo?.va_stats;
                 return (
                   <tr key={row.id}>
-                    {ASSET_COLS.map((c) => (
-                      <td key={c.key} className={c.sticky || ''}>
-                        <input
-                          className={`input input-sm ${c.mono ? 'mono' : ''}`}
-                          defaultValue={row[c.key] ?? ''}
-                          onBlur={(e) => handleCellBlur(row, c.key, e.target.value)}
-                        />
-                      </td>
-                    ))}
+                    {ASSET_COLS.map((c) => {
+                      const val = String(row[c.key] ?? '');
+                      if (c.options) {
+                        const opts = val && !c.options.includes(val) ? [val, ...c.options] : c.options;
+                        return (
+                          <td key={c.key} className={c.sticky || ''}>
+                            <select
+                              className="select select-sm"
+                              value={val || opts[0]}
+                              onChange={(e) => handleCellUpdate(row, c.key, e.target.value)}
+                            >
+                              {opts.map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                        );
+                      }
+                      return (
+                        <td key={c.key} className={c.sticky || ''}>
+                          <input
+                            className={`input input-sm ${c.mono ? 'mono' : ''}`}
+                            defaultValue={val}
+                            onBlur={(e) => handleCellUpdate(row, c.key, e.target.value)}
+                          />
+                        </td>
+                      );
+                    })}
                     <td>
                       {mInfo ? (
                         <span className="badge badge-success">Matched</span>
@@ -312,22 +356,18 @@ export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
                       )}
                     </td>
                     <td className="mono">
-                      {va ? (
-                        <span>
-                          {va.crit}/{va.high}/{va.med}
-                        </span>
-                      ) : (
-                        <span className="text-muted">0/0/0</span>
-                      )}
+                      {va ? `${va.crit}/${va.high}/${va.med}` : <span className="text-muted">0/0/0</span>}
                     </td>
                     <td>
-                      <button
-                        className="btn btn-sm btn-icon"
-                        onClick={() => handleDeleteRow(row.id)}
-                        title="Xóa dòng"
-                      >
-                        <IconTrash size={14} />
-                      </button>
+                      <Tooltip content="Xóa dòng">
+                        <button
+                          className="btn btn-sm btn-icon"
+                          onClick={() => handleDeleteRow(row.id)}
+                          aria-label="Xóa dòng"
+                        >
+                          <IconTrash size={14} />
+                        </button>
+                      </Tooltip>
                     </td>
                   </tr>
                 );
@@ -335,7 +375,7 @@ export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
               {assets.length === 0 && (
                 <tr>
                   <td colSpan={ASSET_COLS.length + 3} className="text-muted" style={{ textAlign: 'center', padding: 24 }}>
-                    Chưa có tài sản nào trong Host Master. Hãy Import Master.xlsx, Dán từ Excel, hoặc Thêm dòng.
+                    Chưa có tài sản nào trong Host Master.
                   </td>
                 </tr>
               )}
@@ -347,18 +387,20 @@ export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
       {/* Section C: Reconciliation & VA Analytics */}
       {rec && (
         <div className="card flex-col gap-3">
-          <div className="flex items-center justify-between gap-2" style={{ flexWrap: 'wrap' }}>
+          <div className="toolbar justify-between">
             <div className="flex items-center gap-2">
-              <h3>3. Đối soát Host Master ↔ Kết quả Scan (.nessus / Script) &amp; Thống kê VA</h3>
-              <InfoTip text="Tự động khớp IP / Hostname / MAC giữa danh mục Master và máy đã scan để gắn Asset_ID và tính thống kê theo Môi trường / Mức độ quan trọng." />
+              <h3>3. Đối soát &amp; Thống kê VA</h3>
+              <InfoTip text="Tự động khớp IP / Hostname / MAC giữa Host Master và kết quả Scan." />
             </div>
             {(rec.unmatched || []).length > 0 && (
-              <button
-                className="btn btn-primary btn-sm"
-                onClick={() => handleAddUnmatched(null, true)}
-              >
-                <IconPlus size={14} /> Thêm tất cả Unmatched ({rec.unmatched.length}) vào Master
-              </button>
+              <Tooltip content="Thêm tất cả thiết bị quét được chưa có trong Master">
+                <button
+                  className="btn btn-primary btn-sm"
+                  onClick={() => handleAddUnmatched(null, true)}
+                >
+                  <IconPlus size={14} /> Thêm tất cả ({rec.unmatched.length})
+                </button>
+              </Tooltip>
             )}
           </div>
 
@@ -368,22 +410,22 @@ export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
               <strong style={{ fontSize: 20 }}>{recSum.master_total || 0}</strong>
             </div>
             <div className="card" style={{ padding: 12 }}>
-              <div className="text-muted">Matched (Đã khớp)</div>
+              <div className="text-muted">Matched</div>
               <strong style={{ fontSize: 20, color: 'var(--success)' }}>{recSum.matched_count || 0}</strong>
             </div>
             <div className="card" style={{ padding: 12 }}>
-              <div className="text-muted">Missing (Chưa thấy Scan)</div>
+              <div className="text-muted">Missing</div>
               <strong style={{ fontSize: 20, color: 'var(--warning)' }}>{recSum.missing_count || 0}</strong>
             </div>
             <div className="card" style={{ padding: 12 }}>
-              <div className="text-muted">Unmatched (Phát sinh ngoài Master)</div>
+              <div className="text-muted">Unmatched</div>
               <strong style={{ fontSize: 20, color: 'var(--danger)' }}>{recSum.unmatched_count || 0}</strong>
             </div>
           </div>
 
           <div className="grid-2">
             <div>
-              <span className="form-label">Thống kê VA theo Môi trường</span>
+              <span className="form-label">VA theo Môi trường</span>
               <div className="table-wrap">
                 <table>
                   <thead>
@@ -410,7 +452,7 @@ export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
               </div>
             </div>
             <div>
-              <span className="form-label">Thống kê VA theo Mức độ quan trọng &amp; Priority (P1–P4)</span>
+              <span className="form-label">VA theo Mức độ quan trọng &amp; Priority</span>
               <div className="table-wrap">
                 <table>
                   <thead>
@@ -438,7 +480,7 @@ export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
               <div className="flex gap-2 mt-2" style={{ flexWrap: 'wrap' }}>
                 {Object.entries(rec.stats_by_priority || {}).map(([p, cnt]: any) => (
                   <span key={p} className="badge badge-neutral mono">
-                    {p}: {cnt} host
+                    {p}: {cnt}
                   </span>
                 ))}
               </div>
@@ -447,7 +489,7 @@ export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
 
           {(rec.unmatched || []).length > 0 && (
             <div>
-              <span className="form-label">Thiết bị quét được chưa có trong Master (Unmatched)</span>
+              <span className="form-label">Thiết bị Unmatched</span>
               <div className="table-wrap">
                 <table>
                   <thead>
@@ -464,14 +506,14 @@ export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
                       <tr key={u.host.id}>
                         <td><strong>{u.host.hostname}</strong></td>
                         <td className="mono">{u.host.ip}</td>
-                        <td>{u.host.os_raw}</td>
+                        <td className="cell-ellipsis" title={u.host.os_raw}>{u.host.os_raw}</td>
                         <td className="mono">{u.va_stats?.total || 0}</td>
                         <td>
                           <button
                             className="btn btn-sm"
                             onClick={() => handleAddUnmatched(u.host.id, false)}
                           >
-                            <IconPlus size={13} /> Thêm vào Master
+                            <IconPlus size={13} /> Thêm
                           </button>
                         </td>
                       </tr>
@@ -484,20 +526,17 @@ export const ProjectMasterTab: React.FC<Props> = ({ projectId, onChanged }) => {
         </div>
       )}
 
-      <SideDrawer open={pasteOpen} title="Dán danh sách tài sản từ Excel (TSV)" onClose={() => setPasteOpen(false)}>
+      <SideDrawer open={pasteOpen} title="Dán Host Master (TSV)" onClose={() => setPasteOpen(false)}>
         <div className="flex-col gap-3">
-          <div className="text-muted">
-            Copy các dòng từ Excel (hỗ trợ 4 cột: <span className="mono">Hostname | IP | OS | Role</span> hoặc đủ 16 cột chuẩn Master.xlsx) và dán vào đây:
-          </div>
           <textarea
             className="textarea mono"
             rows={10}
             value={pasteText}
             onChange={(e) => setPasteText(e.target.value)}
-            placeholder={'web-prod-01\t10.0.1.10\tUbuntu 22.04\tWeb Portal\ndb-prod-01\t10.0.1.20\tWindows Server 2022\tCore DB'}
+            placeholder={'web-prod-01\t10.0.1.10\tUbuntu 22.04\tWeb Portal'}
           />
           <button className="btn btn-primary" onClick={handlePasteSubmit} disabled={!pasteText.trim()}>
-            <IconCheck size={15} /> Nạp vào Host Master
+            <IconCheck size={15} /> Lưu danh sách
           </button>
         </div>
       </SideDrawer>

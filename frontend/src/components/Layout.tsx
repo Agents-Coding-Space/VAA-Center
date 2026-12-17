@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import { useAuth } from '../store/AuthContext';
-import { apiRequest } from '../services/api';
 import { Tooltip } from './Tooltip';
+import { BackgroundJobsDrawer } from './BackgroundJobsDrawer';
 import {
   IconFolder,
   IconLibrary,
@@ -13,6 +13,8 @@ import {
   IconLogout,
   IconPanelLeftClose,
   IconPanelLeftOpen,
+  IconRefresh,
+  IconCheck,
 } from './SvgIcons';
 import lightLogo from '../assets/NCS_Logo_NEN_TRANG.svg';
 import darkLogo from '../assets/Logo_NCS_NEN_DEN.svg';
@@ -27,6 +29,7 @@ const NAV_ITEMS = [
 export const Layout: React.FC = () => {
   const { user, theme, toggleTheme, logout } = useAuth();
   const [activeJobs, setActiveJobs] = useState(0);
+  const [jobsOpen, setJobsOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<boolean>(
     () => localStorage.getItem('vaa_sidebar_collapsed') === '1'
   );
@@ -39,27 +42,6 @@ export const Layout: React.FC = () => {
     });
   };
 
-  useEffect(() => {
-    let alive = true;
-    const poll = () => {
-      apiRequest<{ jobs: any[] }>('/api/jobs?limit=10')
-        .then((res) => {
-          if (!alive) return;
-          const running = (res.jobs || []).filter(
-            (j) => j.status === 'QUEUED' || j.status === 'RUNNING'
-          ).length;
-          setActiveJobs(running);
-        })
-        .catch(() => {});
-    };
-    poll();
-    const id = setInterval(poll, 4000);
-    return () => {
-      alive = false;
-      clearInterval(id);
-    };
-  }, []);
-
   const logoSrc = theme === 'dark' ? darkLogo : lightLogo;
 
   return (
@@ -67,7 +49,7 @@ export const Layout: React.FC = () => {
       <aside className={`sidebar ${collapsed ? 'collapsed' : ''}`}>
         <div className="sidebar-logo">
           {collapsed ? (
-            <Tooltip content="Mở rộng thanh điều hướng" side="right">
+            <Tooltip content="Mở rộng sidebar" side="right">
               <button
                 type="button"
                 className="sidebar-mark"
@@ -155,7 +137,7 @@ export const Layout: React.FC = () => {
             </Tooltip>
             <Tooltip content="Đăng xuất" side="right">
               <button
-                className={`btn btn-sm ${collapsed ? 'btn-icon' : 'btn-icon'}`}
+                className="btn btn-sm btn-icon"
                 onClick={logout}
                 aria-label="Đăng xuất"
               >
@@ -170,20 +152,40 @@ export const Layout: React.FC = () => {
         <header className="topbar">
           <div className="flex items-center gap-2" style={{ fontWeight: 600, fontSize: 14.5 }}>
             <span>VA-Audit Center</span>
-            <span className="text-muted">· NCS Enterprise Workspace</span>
+            <span className="text-muted">· NCS Workspace</span>
           </div>
           <div className="flex items-center gap-3">
-            {activeJobs > 0 ? (
-              <span className="badge badge-warning">Đang chạy {activeJobs} tác vụ nền</span>
-            ) : (
-              <span className="badge badge-success">Hệ thống sẵn sàng</span>
-            )}
+            <Tooltip content="Mở Trung tâm Tác vụ nền để xem, tạm dừng hoặc hủy" side="bottom">
+              <button
+                type="button"
+                className={`btn btn-sm ${activeJobs > 0 ? 'badge-warning' : ''}`}
+                onClick={() => setJobsOpen(true)}
+              >
+                {activeJobs > 0 ? (
+                  <>
+                    <IconRefresh size={14} className="spin" />
+                    <span>{activeJobs} tác vụ</span>
+                  </>
+                ) : (
+                  <>
+                    <IconCheck size={14} />
+                    <span>Tác vụ nền</span>
+                  </>
+                )}
+              </button>
+            </Tooltip>
           </div>
         </header>
         <main className="content">
           <Outlet />
         </main>
       </div>
+
+      <BackgroundJobsDrawer
+        open={jobsOpen}
+        onClose={() => setJobsOpen(false)}
+        onActiveCountChange={setActiveJobs}
+      />
     </div>
   );
 };

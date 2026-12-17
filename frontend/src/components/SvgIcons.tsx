@@ -210,3 +210,45 @@ export const IconDatabase: React.FC<IconProps> = ({ size = 16 }) => (
     <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
   </svg>
 );
+
+export const IconPause: React.FC<IconProps> = ({ size = 15 }) => (
+  <svg {...base(size)}>
+    <rect x="6" y="4" width="4" height="16" />
+    <rect x="14" y="4" width="4" height="16" />
+  </svg>
+);
+
+export const IconPlay: React.FC<IconProps> = ({ size = 15 }) => (
+  <svg {...base(size)}>
+    <polygon points="5 3 19 12 5 21 5 3" />
+  </svg>
+);
+
+export const IconStop: React.FC<IconProps> = ({ size = 15 }) => (
+  <svg {...base(size)}>
+    <rect x="4" y="4" width="16" height="16" rx="2" />
+  </svg>
+);
+
+export const IconTerminal: React.FC<IconProps> = ({ size = 16 }) => (
+  <svg {...base(size)}>
+    <polyline points="4 17 10 11 4 5" />
+    <line x1="12" y1="19" x2="20" y2="19" />
+  </svg>
+);
+
+export const IconCopy: React.FC<IconProps> = ({ size = 15 }) => (
+  <svg {...base(size)}>
+    <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+  </svg>
+);
+
+export const IconRefresh: React.FC<IconProps> = ({ size = 15, className }) => (
+  <svg {...base(size)} className={className}>
+    <polyline points="23 4 23 10 17 10" />
+    <polyline points="1 20 1 14 7 14" />
+    <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+  </svg>
+);
+
